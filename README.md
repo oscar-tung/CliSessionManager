@@ -4,8 +4,8 @@
 
 **A desktop interface for managing Claude Code, Antigravity, and Codex CLI sessions.**
 
-[![Release](https://img.shields.io/github/v/release/junfu-tong/CliSessionManager?style=flat-square)](https://github.com/junfu-tong/CliSessionManager/releases)
-[![Build](https://img.shields.io/github/actions/workflow/status/junfu-tong/CliSessionManager/release.yml?style=flat-square&label=build)](https://github.com/junfu-tong/CliSessionManager/actions)
+[![Release](https://img.shields.io/github/v/release/oscar-tung/CliSessionManager?style=flat-square)](https://github.com/oscar-tung/CliSessionManager/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/oscar-tung/CliSessionManager/release.yml?style=flat-square&label=build)](https://github.com/oscar-tung/CliSessionManager/actions)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square)](#download)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](package.json)
 
@@ -34,13 +34,13 @@
 
 ## Download
 
-請前往 [Releases](https://github.com/junfu-tong/CliSessionManager/releases) 下載對應平台的安裝檔：
+請前往 [Releases](https://github.com/oscar-tung/CliSessionManager/releases) 下載對應平台版本：
 
-| 平台 | 檔案格式 |
-|---|---|
-| **Windows** | `.exe`（NSIS 安裝檔 / 單檔免安裝版） |
-| **macOS** | `.dmg` / `.zip` |
-| **Linux** | `.AppImage` / `.deb` |
+| 平台 | 安裝版 | 免安裝版 |
+|---|---|---|
+| **Windows** | `*Setup*.exe`（NSIS 安裝檔） | `CLI.Session.Manager.*.exe`（單檔直接跑） |
+| **macOS** | `*-arm64.dmg`（開啟後拖進 Applications） | `*-arm64-mac.zip`（解壓直接開 `.app`） |
+| **Linux** | `*_amd64.deb`（Debian / Ubuntu 安裝包） | `*.AppImage`（`chmod +x` 直接執行） |
 
 > **macOS 首次開啟提示**：由於未附加 Apple 開發者簽章，首次開啟若出現無法驗證開發者，請右鍵選「打開」或執行：
 > ```bash
