@@ -21,6 +21,7 @@ jobs:
             script: dist:win
             files: |
               release/*.exe
+              release/*.zip
           - os: macos-latest
             script: dist:mac
             files: |

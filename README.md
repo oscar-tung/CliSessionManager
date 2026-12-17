@@ -38,7 +38,7 @@
 
 | 平台 | 安裝版 | 免安裝版 |
 |---|---|---|
-| **Windows** | `*Setup*.exe`（NSIS 安裝檔） | `CLI.Session.Manager.*.exe`（單檔直接跑） |
+| **Windows** | `*Setup*.exe`（NSIS 安裝檔） | `*-win.zip`（解壓直接執行） |
 | **macOS** | `*-arm64.dmg`（開啟後拖進 Applications） | `*-arm64-mac.zip`（解壓直接開 `.app`） |
 | **Linux** | `*_amd64.deb`（Debian / Ubuntu 安裝包） | `*.AppImage`（`chmod +x` 直接執行） |
 

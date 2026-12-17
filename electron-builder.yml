@@ -13,7 +13,7 @@ npmRebuild: false
 win:
   target:
     - nsis
-    - portable
+    - zip
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
