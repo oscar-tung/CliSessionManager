@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:"
+    />
+    <title>CLI Session Manager</title>
+  </head>
+  <body>
+    <div id="app">
+      <aside id="sidebar">
+        <div class="tabs" id="tabs">
+          <button data-provider="claude" class="tab active">Claude Code</button>
+          <button data-provider="agy" class="tab">Antigravity</button>
+          <button data-provider="codex" class="tab">Codex</button>
+        </div>
+        <div class="toolbar">
+          <button id="btn-new" class="btn primary" title="開新 session (Ctrl+N)">＋ 新 session</button>
+          <button id="btn-clean" class="btn icon" title="批次刪除 / 快速清理">🧹</button>
+          <button id="btn-notify" class="btn icon" title="桌面通知：開啟">🔔</button>
+          <button id="btn-refresh" class="btn icon" title="重新整理">⟳</button>
+        </div>
+        <div class="search-row">
+          <input id="search" type="search" placeholder="搜尋標題、目錄或 ID…" />
+          <div class="view-switch" id="view-switch" title="切換分組方式">
+            <button data-mode="project" class="vs-btn active">專案</button>
+            <button data-mode="time" class="vs-btn">時間</button>
+          </div>
+        </div>
+        <div id="batch-bar" hidden>
+          <span id="batch-count">已選 0 個</span>
+          <button id="btn-select-all" class="btn sm">全選</button>
+          <button id="btn-batch-delete" class="btn sm danger">刪除</button>
+          <button id="btn-batch-cancel" class="btn sm">取消</button>
+        </div>
+        <div id="list"></div>
+        <div id="status"></div>
+      </aside>
+      <div id="resizer"></div>
+      <main id="main">
+        <header id="header" hidden>
+          <div class="h-text">
+            <div id="h-title"></div>
+            <div id="h-sub"></div>
+          </div>
+          <div class="h-actions">
+            <button id="btn-pin" class="btn icon" title="釘選到最上方">📌</button>
+            <button id="btn-rename" class="btn icon" title="重新命名">✎</button>
+            <button id="btn-restart" class="btn" title="重新啟動這個 session">重新啟動</button>
+            <button id="btn-close" class="btn" title="關閉終端（不刪除 session）">關閉終端</button>
+            <button id="btn-delete" class="btn danger" title="刪除 session">刪除</button>
+          </div>
+        </header>
+        <div id="terms">
+          <div id="drop-overlay" hidden>
+            <div class="drop-box">放開滑鼠以貼上檔案路徑</div>
+          </div>
+        </div>
+        <div id="empty">
+          <div class="empty-inner">
+            <h2>CLI Session Manager</h2>
+            <p>從左側點選一個 session 以繼續對話，或按「＋ 新 session」開始。</p>
+            <p class="hint">右鍵可釘選、改名或刪除 · 拖曳檔案進終端可貼路徑 · Ctrl+點擊網址開啟</p>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <!-- New session modal -->
+    <div id="new-modal" class="modal-backdrop" hidden>
+      <div class="modal">
+        <h3>開始新 session</h3>
+        <div class="clean-options">
+          <button id="new-no-folder" class="clean-opt primary-opt">
+            <span>不指定資料夾，直接開始</span>
+            <span class="badge">無資料夾 / 暫存</span>
+          </button>
+          <button id="new-pick-folder" class="clean-opt">
+            <span>📁 選擇專案資料夾…</span>
+            <span class="badge">瀏覽</span>
+          </button>
+        </div>
+        <div class="modal-actions">
+          <span class="spacer"></span>
+          <button id="new-cancel" class="btn">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Rename modal -->
+    <div id="rename-modal" class="modal-backdrop" hidden>
+      <div class="modal">
+        <h3>重新命名 session</h3>
+        <input id="rename-input" type="text" placeholder="輸入自訂標題（留空還原原標題）" />
+        <div class="modal-actions">
+          <button id="rename-reset" class="btn">還原原標題</button>
+          <span class="spacer"></span>
+          <button id="rename-cancel" class="btn">取消</button>
+          <button id="rename-save" class="btn primary">儲存</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Clean / Batch modal -->
+    <div id="clean-modal" class="modal-backdrop" hidden>
+      <div class="modal">
+        <h3>清理與批次刪除</h3>
+        <p class="modal-hint">快速清理會自動保留「已釘選」的 session。</p>
+        <div id="clean-options" class="clean-options"></div>
+        <div class="modal-actions">
+          <button id="clean-select-mode" class="btn">進入手動多選模式</button>
+          <span class="spacer"></span>
+          <button id="clean-close" class="btn">關閉</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

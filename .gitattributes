@@ -1,0 +1,5 @@
+# repo 內一律存 LF，checkout 時依平台轉換（Windows = CRLF）
+* text=auto
+
+# shell 腳本固定 LF（在 Linux / 容器執行，CRLF 會出現 /bin/sh^M 錯誤）
+*.sh text eol=lf
