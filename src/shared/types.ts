@@ -46,6 +46,7 @@ export type SessionMenuAction =
 export interface Api {
   homeDir: string
   platform: NodeJS.Platform
+  windowsBuild: number
   listSessions(provider: ProviderId): Promise<SessionInfo[]>
   deleteSession(provider: ProviderId, id: string): Promise<void>
   deleteSessions(provider: ProviderId, ids: string[]): Promise<{ deleted: number; failed: number }>

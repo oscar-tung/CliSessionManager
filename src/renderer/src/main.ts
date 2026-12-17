@@ -38,6 +38,8 @@ interface TermEntry {
   bgBytes: number
   idleTimer?: ReturnType<typeof setTimeout>
   lastNotifiedAt: number
+  lastCols: number
+  lastRows: number
 }
 
 type GroupMode = 'project' | 'time'
@@ -506,16 +508,23 @@ function createTerm(key: string, prov: ProviderId, cwd?: string): TermEntry {
   el.className = 'term'
   termsEl.appendChild(el)
   const term = new Terminal({
-    fontFamily: "'Cascadia Mono', 'Cascadia Code', Consolas, Menlo, 'DejaVu Sans Mono', monospace",
+    fontFamily:
+      "'Cascadia Mono', 'Cascadia Code', 'SF Mono', Menlo, Consolas, 'Ubuntu Mono', 'DejaVu Sans Mono', 'Sarasa Mono TC', 'Noto Sans Mono CJK TC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', monospace",
     fontSize: 13,
-    lineHeight: 1.15,
-    cursorBlink: true,
+    lineHeight: 1.2,
+    cursorStyle: 'bar',
+    cursorWidth: 2,
+    cursorBlink: false,
+    cursorInactiveStyle: 'none',
     scrollback: 10000,
     allowProposedApi: true,
+    ...(api.platform === 'win32'
+      ? { windowsPty: { backend: 'conpty' as const, buildNumber: api.windowsBuild || undefined } }
+      : {}),
     theme: {
       background: '#1e1e1e',
       foreground: '#e6e6e6',
-      cursor: '#e6e6e6',
+      cursor: '#a8a8a8',
       selectionBackground: '#264f78'
     }
   })
@@ -540,7 +549,9 @@ function createTerm(key: string, prov: ProviderId, cwd?: string): TermEntry {
     startedAt: 0,
     attention: false,
     bgBytes: 0,
-    lastNotifiedAt: 0
+    lastNotifiedAt: 0,
+    lastCols: 0,
+    lastRows: 0
   }
 
   term.attachCustomKeyEventHandler((ev) => {
@@ -565,6 +576,8 @@ function createTerm(key: string, prov: ProviderId, cwd?: string): TermEntry {
 
 async function startPty(t: TermEntry) {
   t.fit.fit()
+  t.lastCols = t.term.cols
+  t.lastRows = t.term.rows
   const s = t.sessionId ? findSession(t.key) : undefined
   const resumeId = t.sessionId && (s || t.provider !== 'claude') ? t.sessionId : undefined
   t.running = true
@@ -587,6 +600,15 @@ async function startPty(t: TermEntry) {
   render()
 }
 
+function syncTermSize(t: TermEntry) {
+  t.fit.fit()
+  if (t.term.cols !== t.lastCols || t.term.rows !== t.lastRows) {
+    t.lastCols = t.term.cols
+    t.lastRows = t.term.rows
+    api.ptyResize(t.key, t.term.cols, t.term.rows)
+  }
+}
+
 function show(key: string) {
   activeKey = key
   for (const t of terms.values()) t.el.classList.toggle('visible', t.key === key)
@@ -594,8 +616,7 @@ function show(key: string) {
   if (t) {
     clearAttention(t)
     requestAnimationFrame(() => {
-      t.fit.fit()
-      api.ptyResize(key, t.term.cols, t.term.rows)
+      syncTermSize(t)
       t.term.focus()
     })
   }
@@ -927,13 +948,35 @@ window.addEventListener('keydown', (ev) => {
   }
 })
 
-// keep the visible terminal fitted
-new ResizeObserver(() => {
+// keep the visible terminal fitted smoothly (rAF fit + debounced PTY resize)
+let resizeRaf = 0
+let resizeTimer: ReturnType<typeof setTimeout> | undefined
+function scheduleResize(immediate = false) {
   const t = activeKey ? terms.get(activeKey) : undefined
   if (!t) return
-  t.fit.fit()
-  api.ptyResize(t.key, t.term.cols, t.term.rows)
-}).observe(termsEl)
+  if (immediate) {
+    if (resizeTimer) {
+      clearTimeout(resizeTimer)
+      resizeTimer = undefined
+    }
+    syncTermSize(t)
+    return
+  }
+  if (!resizeRaf) {
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = 0
+      const cur = activeKey ? terms.get(activeKey) : undefined
+      if (cur) cur.fit.fit()
+    })
+  }
+  if (resizeTimer) clearTimeout(resizeTimer)
+  resizeTimer = setTimeout(() => {
+    resizeTimer = undefined
+    const cur = activeKey ? terms.get(activeKey) : undefined
+    if (cur) syncTermSize(cur)
+  }, 100)
+}
+new ResizeObserver(() => scheduleResize(false)).observe(termsEl)
 
 // sidebar resizer
 {
@@ -943,6 +986,7 @@ new ResizeObserver(() => {
   resizer.addEventListener('mousedown', (e) => {
     e.preventDefault()
     resizer.classList.add('dragging')
+    document.body.classList.add('resizing')
     const move = (m: MouseEvent) => {
       const w = `${Math.min(560, Math.max(240, m.clientX))}px`
       document.documentElement.style.setProperty('--side-w', w)
@@ -950,8 +994,10 @@ new ResizeObserver(() => {
     }
     const up = () => {
       resizer.classList.remove('dragging')
+      document.body.classList.remove('resizing')
       window.removeEventListener('mousemove', move)
       window.removeEventListener('mouseup', up)
+      scheduleResize(true)
     }
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', up)

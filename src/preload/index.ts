@@ -1,10 +1,14 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { homedir } from 'node:os'
+import { homedir, release } from 'node:os'
 import type { Api } from '../shared/types'
+
+const windowsBuild =
+  process.platform === 'win32' ? parseInt(release().split('.')[2] || '0', 10) || 0 : 0
 
 const api: Api = {
   homeDir: homedir(),
   platform: process.platform,
+  windowsBuild,
   listSessions: (p) => ipcRenderer.invoke('sessions:list', p),
   deleteSession: (p, id) => ipcRenderer.invoke('sessions:delete', p, id),
   deleteSessions: (p, ids) => ipcRenderer.invoke('sessions:deleteMany', p, ids),

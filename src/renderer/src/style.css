@@ -53,6 +53,12 @@ button {
 #resizer.dragging {
   background: #3a3a3a;
 }
+body.resizing {
+  cursor: col-resize;
+}
+body.resizing #terms {
+  pointer-events: none;
+}
 .tabs {
   display: flex;
   gap: 4px;
