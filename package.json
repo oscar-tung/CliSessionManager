@@ -2,7 +2,9 @@
   "name": "cli-session-manager",
   "productName": "CLI Session Manager",
   "version": "0.1.0",
-  "description": "Desktop UI to browse, resume and delete Claude Code / Antigravity CLI sessions",
+  "description": "Desktop UI to browse, resume and delete Claude Code / Antigravity / Codex CLI sessions",
+  "author": "junfu-tong <junfu-tong@users.noreply.github.com>",
+  "homepage": "https://github.com/junfu-tong/CliSessionManager",
   "main": "./out/main/index.js",
   "license": "MIT",
   "scripts": {
