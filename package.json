@@ -1,7 +1,7 @@
 {
   "name": "cli-session-manager",
   "productName": "CLI Session Manager",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Desktop UI to browse, resume and delete Claude Code / Antigravity / Codex CLI sessions",
   "author": "oscar-tung <oscar-tung@users.noreply.github.com>",
   "homepage": "https://github.com/oscar-tung/CliSessionManager",
@@ -17,12 +17,6 @@
     "dist:mac": "electron-vite build && electron-builder --mac",
     "dist:linux": "electron-vite build && electron-builder --linux"
   },
-  "dependencies": {
-    "@lydell/node-pty": "^1.2.0-beta.19",
-    "@xterm/addon-fit": "^0.11.0",
-    "@xterm/addon-web-links": "^0.12.0",
-    "@xterm/xterm": "^6.0.0"
-  },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "electron": "^45.8.0",
@@ -30,5 +24,8 @@
     "electron-vite": "^6.0.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.4"
+  },
+  "dependencies": {
+    "marked": "^18.4.2"
   }
 }

@@ -1,15 +1,21 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, screen, shell } from 'electron'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
-import type { ProviderId, SessionMeta, SessionMenuAction, StartPtyOptions } from '../shared/types'
+import type { ProviderId, SendPromptOptions, SessionMeta, SessionMenuAction } from '../shared/types'
+import { checkAllClis } from './cliDetect'
+import { getProviderCapabilities } from './models'
+import { listMcp, runMcp } from './mcp'
+import { getCliUsage, listCliPlugins, readCliConfig, runCliSubcommand } from './cliCommands'
 import { deleteAgySession, listAgySessions } from './providers/agy'
 import { deleteClaudeSession, listClaudeSessions } from './providers/claude'
 import { deleteCodexSession, listCodexSessions } from './providers/codex'
-import { PtyManager } from './pty'
+import { openInSystemTerminal, StreamRunner } from './runner'
+import { discoverSkills } from './skills'
+import { loadSessionTranscript } from './transcripts'
 
 let win: BrowserWindow | null = null
-const ptys = new PtyManager((channel, ...args) => {
-  if (win && !win.isDestroyed()) win.webContents.send(channel, ...args)
+const runner = new StreamRunner((ev) => {
+  if (win && !win.isDestroyed()) win.webContents.send('stream:event', ev)
 })
 
 // ---- persisted session metadata (custom title, pinned, remembered cwd) ----
@@ -23,7 +29,6 @@ async function loadMetaStore(): Promise<Record<string, SessionMeta>> {
     metaStore = JSON.parse(await fs.readFile(metaFile(), 'utf8'))
   } catch {
     metaStore = {}
-    // migrate legacy session-cwd.json if present
     try {
       const legacy: Record<string, string> = JSON.parse(await fs.readFile(legacyCwdFile(), 'utf8'))
       for (const [k, cwd] of Object.entries(legacy)) metaStore[k] = { cwd }
@@ -72,12 +77,16 @@ async function removeMeta(provider: ProviderId, id: string) {
 }
 
 function createWindow() {
+  const wa = screen.getPrimaryDisplay().workAreaSize
+  const width = Math.max(760, Math.min(1020, Math.round(wa.width * 0.8)))
+  const height = Math.max(480, Math.min(640, Math.round(wa.height * 0.84)))
   win = new BrowserWindow({
-    width: 1280,
-    height: 780,
-    minWidth: 760,
-    minHeight: 480,
-    backgroundColor: '#1e1e1e',
+    width,
+    height,
+    minWidth: 720,
+    minHeight: 460,
+    center: true,
+    backgroundColor: '#232529',
     title: 'CLI Session Manager',
     autoHideMenuBar: true,
     webPreferences: {
@@ -91,8 +100,7 @@ function createWindow() {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
-  // a renderer reload loses all terminals -> don't leave orphan processes
-  win.webContents.on('did-start-loading', () => ptys.killAll())
+  win.webContents.on('did-start-loading', () => runner.stopAll())
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type === 'keyDown' && input.key === 'F12') {
       win?.webContents.toggleDevTools()
@@ -104,6 +112,19 @@ function createWindow() {
 }
 
 function registerIpc() {
+  ipcMain.handle('cli:check', (_e, force?: boolean) => checkAllClis(Boolean(force)))
+  ipcMain.handle('cli:capabilities', (_e, provider: ProviderId) => getProviderCapabilities(provider))
+  ipcMain.handle('cli:mcpList', (_e, provider: ProviderId, cwd?: string) => listMcp(provider, cwd))
+  ipcMain.handle('cli:mcpRun', (_e, provider: ProviderId, args: string[], cwd?: string) =>
+    runMcp(provider, Array.isArray(args) ? args.map(String) : [], cwd)
+  )
+  ipcMain.handle('cli:runCommand', (_e, provider: ProviderId, args: string[], cwd?: string) =>
+    runCliSubcommand(provider, Array.isArray(args) ? args.map(String) : [], cwd)
+  )
+  ipcMain.handle('cli:listPlugins', (_e, provider: ProviderId, cwd?: string) => listCliPlugins(provider, cwd))
+  ipcMain.handle('cli:getUsage', (_e, provider: ProviderId) => getCliUsage(provider))
+  ipcMain.handle('cli:readConfig', (_e, provider: ProviderId) => readCliConfig(provider))
+
   ipcMain.handle('sessions:list', async (_e, provider: ProviderId) => {
     const store = await loadMetaStore()
     let list
@@ -131,8 +152,16 @@ function registerIpc() {
     })
   })
 
+  ipcMain.handle('sessions:transcript', (_e, provider: ProviderId, id: string) =>
+    loadSessionTranscript(provider, id)
+  )
+
+  ipcMain.handle('skills:list', (_e, provider: ProviderId, cwd?: string) =>
+    discoverSkills(provider, cwd)
+  )
+
   ipcMain.handle('sessions:delete', async (_e, provider: ProviderId, id: string) => {
-    await ptys.kill(id)
+    await runner.stop(id)
     if (provider === 'claude') await deleteClaudeSession(id)
     else if (provider === 'codex') await deleteCodexSession(id)
     else await deleteAgySession(id)
@@ -144,7 +173,7 @@ function registerIpc() {
     let failed = 0
     for (const id of ids) {
       try {
-        await ptys.kill(id)
+        await runner.stop(id)
         if (provider === 'claude') await deleteClaudeSession(id)
         else if (provider === 'codex') await deleteCodexSession(id)
         else await deleteAgySession(id)
@@ -199,7 +228,9 @@ function registerIpc() {
         let chosen: SessionMenuAction = null
         const pick = (a: SessionMenuAction) => () => (chosen = a)
         const menu = Menu.buildFromTemplate([
-          { label: '開啟', click: pick('open') },
+          { label: '開啟對話', click: pick('open') },
+          { label: '在系統終端機開啟', click: pick('open-terminal') },
+          { type: 'separator' },
           { label: opts?.pinned ? '取消釘選' : '釘選到最上方', click: pick('pin') },
           { label: '重新命名…', click: pick('rename') },
           { type: 'separator' },
@@ -217,6 +248,9 @@ function registerIpc() {
   ipcMain.on('shell:openExternal', (_e, url: string) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url)
   })
+  ipcMain.handle('shell:openInTerminal', (_e, provider: ProviderId, resumeId?: string, cwd?: string) =>
+    openInSystemTerminal(provider, resumeId, cwd)
+  )
   ipcMain.on('notify:show', (_e, title: string, body: string, key: string) => {
     if (!Notification.isSupported()) return
     const n = new Notification({ title, body })
@@ -230,14 +264,11 @@ function registerIpc() {
     n.show()
   })
 
-  ipcMain.handle('pty:start', (_e, o: StartPtyOptions) => ptys.start(o))
-  ipcMain.on('pty:write', (_e, key: string, data: string) => ptys.write(key, data))
-  ipcMain.on('pty:resize', (_e, key: string, c: number, r: number) => ptys.resize(key, c, r))
-  ipcMain.handle('pty:kill', (_e, key: string) => ptys.kill(key))
+  ipcMain.handle('prompt:send', (_e, o: SendPromptOptions) => runner.send(o))
+  ipcMain.handle('prompt:stop', (_e, key: string) => runner.stop(key))
 }
 
 app.whenReady().then(() => {
-  // Replace the default menu: its Ctrl+R (reload) / Ctrl+W shortcuts clash with CLI keys.
   if (process.platform === 'darwin') {
     Menu.setApplicationMenu(
       Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
@@ -253,7 +284,7 @@ app.whenReady().then(() => {
 })
 
 app.on('window-all-closed', () => {
-  ptys.killAll()
+  runner.stopAll()
   if (process.platform !== 'darwin') app.quit()
 })
-app.on('before-quit', () => ptys.killAll())
+app.on('before-quit', () => runner.stopAll())

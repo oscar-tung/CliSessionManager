@@ -19,19 +19,13 @@ jobs:
         include:
           - os: windows-latest
             script: dist:win
-            files: |
-              release/*.exe
-              release/*.zip
+            files: release/cli-session-manager-*.zip
           - os: macos-latest
             script: dist:mac
-            files: |
-              release/*.dmg
-              release/*.zip
+            files: release/cli-session-manager-*.dmg
           - os: ubuntu-latest
             script: dist:linux
-            files: |
-              release/*.AppImage
-              release/*.deb
+            files: release/cli-session-manager-*.AppImage
 
     steps:
       - name: Checkout
@@ -61,9 +55,61 @@ jobs:
           path: ${{ matrix.files }}
           if-no-files-found: error
 
+  publish:
+    name: Publish Release & Update Manifests
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist-release
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd dist-release
+          sha256sum cli-session-manager-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Update Scoop manifest & Homebrew Cask
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          WIN_FILE=$(basename "$(ls dist-release/cli-session-manager-*-win-*.zip | head -n1)")
+          MAC_FILE=$(basename "$(ls dist-release/cli-session-manager-*-mac-*.dmg | head -n1)")
+          WIN_SHA=$(sha256sum "dist-release/$WIN_FILE" | awk '{print $1}')
+          MAC_SHA=$(sha256sum "dist-release/$MAC_FILE" | awk '{print $1}')
+          node scripts/update-manifests.mjs \
+            --version "$VERSION" \
+            --win-file "$WIN_FILE" \
+            --win-sha "$WIN_SHA" \
+            --mac-file "$MAC_FILE" \
+            --mac-sha "$MAC_SHA"
+
+      - name: Commit updated manifests to main
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bucket/cli-session-manager.json Casks/cli-session-manager.rb
+          git diff --cached --quiet || git commit -m "chore(release): update manifests for v$VERSION [skip ci]"
+          git push origin main
+
       - name: Attach to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ matrix.files }}
+          files: dist-release/*
           generate_release_notes: true

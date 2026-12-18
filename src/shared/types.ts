@@ -1,15 +1,59 @@
 export type ProviderId = 'claude' | 'agy' | 'codex'
 
+export interface CliStatus {
+  provider: ProviderId
+  installed: boolean
+  version?: string
+  installHint: string
+}
+
+export interface ModelOption {
+  id: string
+  name: string
+  description?: string
+  /** Supported effort levels for this specific model; empty/undefined means fixed reasoning (no effort selector). */
+  efforts?: string[]
+  defaultEffort?: string
+  isOrchestrator?: boolean
+}
+
+export interface OrchestratorSelection {
+  plannerModel: string
+  plannerEffort: string
+  executorModel: string
+  executorEffort: string
+}
+
+export interface OrchestratorConfig {
+  baseModelId: string
+  planners: ModelOption[]
+  executors: ModelOption[]
+  defaults: OrchestratorSelection
+}
+
+export interface ModeOption {
+  id: string
+  name: string
+  description: string
+}
+
+export interface ProviderCapabilities {
+  provider: ProviderId
+  defaultModel?: string
+  defaultMode?: string
+  defaultEffort?: string
+  models: ModelOption[]
+  modes: ModeOption[]
+  orchestrator?: OrchestratorConfig
+}
+
 export interface SessionInfo {
   id: string
   provider: ProviderId
   title: string
-  /** Original auto-extracted title before custom rename. */
   originalTitle?: string
   pinned?: boolean
-  /** Working directory the session belongs to (needed to resume correctly). */
   cwd?: string
-  /** Last modified time (epoch ms). */
   updatedAt: number
   sizeBytes?: number
   status?: string
@@ -21,21 +65,121 @@ export interface SessionMeta {
   cwd?: string
 }
 
-export interface StartPtyOptions {
-  /** Unique key of the terminal in the renderer (session id or pending key). */
+export interface ToolCallItem {
+  id: string
+  name: string
+  summary?: string
+  status: 'running' | 'done' | 'error'
+}
+
+export type PickerKind =
+  | 'model'
+  | 'mode'
+  | 'effort'
+  | 'mcp-server'
+  | 'mcp-action'
+  | 'plugin'
+  | 'plugin-action'
+  | 'skill'
+  | 'help'
+
+export interface PickerChoice {
+  kind: PickerKind
+  value: string
+  label: string
+  description?: string
+  active?: boolean
+}
+
+export interface McpServerInfo {
+  name: string
+  target: string
+  /** connected | failed | pending | enabled | disabled | unknown */
+  status: string
+  statusText: string
+  type?: string
+}
+
+export interface McpRunResult {
+  code: number
+  output: string
+}
+
+export interface PluginInfo {
+  name: string
+  enabled: boolean
+  statusText: string
+}
+
+export interface UsageQuotaRow {
+  group: string
+  window: string
+  percent?: number
+  statusText: string
+  resetAt?: string
+}
+
+export interface UsageInfo {
+  provider: ProviderId
+  quotas?: UsageQuotaRow[]
+  account?: Record<string, string>
+  raw: string
+}
+
+export interface CliConfigInfo {
+  path: string
+  exists: boolean
+  content: string
+}
+
+export interface ChatMessage {
+  id: string
+  role: 'user' | 'assistant' | 'system'
+  text: string
+  thinking?: string
+  tools?: ToolCallItem[]
+  choices?: PickerChoice[]
+  pickerTitle?: string
+  pickerSub?: string
+  timestamp?: number
+  model?: string
+  streaming?: boolean
+  isError?: boolean
+}
+
+export interface SlashSkill {
+  name: string
+  argsHint?: string
+  description?: string
+  source: 'command' | 'project' | 'user' | 'builtin'
+}
+
+export interface SendPromptOptions {
   key: string
   provider: ProviderId
-  /** Resume an existing session id; omit to start a new session. */
+  prompt: string
   resumeId?: string
-  /** For new Claude sessions: preassigned session id. */
   newSessionId?: string
   cwd?: string
-  cols: number
-  rows: number
+  model?: string
+  mode?: string
+  effort?: string
+  orchestrator?: { planner: string; executor: string }
 }
+
+export type StreamEvent =
+  | { type: 'session'; key: string; sessionId: string; model?: string; skills?: string[] }
+  | { type: 'text_delta'; key: string; delta: string }
+  | { type: 'thinking_delta'; key: string; delta: string }
+  | { type: 'tool_start'; key: string; id: string; name: string; summary?: string }
+  | { type: 'tool_done'; key: string; id?: string; isError?: boolean }
+  | { type: 'replace_text'; key: string; text: string }
+  | { type: 'error'; key: string; message: string }
+  | { type: 'done'; key: string; exitCode: number }
 
 export type SessionMenuAction =
   | 'open'
+  | 'open-terminal'
   | 'pin'
   | 'rename'
   | 'copy-command'
@@ -46,11 +190,21 @@ export type SessionMenuAction =
 export interface Api {
   homeDir: string
   platform: NodeJS.Platform
-  windowsBuild: number
+  checkClis(force?: boolean): Promise<Record<ProviderId, CliStatus>>
+  getCapabilities(provider: ProviderId): Promise<ProviderCapabilities>
+  mcpList(provider: ProviderId, cwd?: string): Promise<{ servers: McpServerInfo[]; raw: string; code: number }>
+  mcpRun(provider: ProviderId, args: string[], cwd?: string): Promise<McpRunResult>
+  runCliCommand(provider: ProviderId, args: string[], cwd?: string): Promise<McpRunResult>
+  listPlugins(provider: ProviderId, cwd?: string): Promise<{ plugins: PluginInfo[]; raw: string; code: number }>
+  getUsage(provider: ProviderId): Promise<UsageInfo>
+  readCliConfig(provider: ProviderId): Promise<CliConfigInfo>
   listSessions(provider: ProviderId): Promise<SessionInfo[]>
+  loadTranscript(provider: ProviderId, id: string): Promise<{ messages: ChatMessage[]; cwd?: string }>
+  listSkills(provider: ProviderId, cwd?: string): Promise<SlashSkill[]>
   deleteSession(provider: ProviderId, id: string): Promise<void>
   deleteSessions(provider: ProviderId, ids: string[]): Promise<{ deleted: number; failed: number }>
   updateMeta(provider: ProviderId, id: string, patch: SessionMeta): Promise<void>
+  rememberCwd(provider: ProviderId, id: string, cwd: string): Promise<void>
   confirm(message: string, detail?: string): Promise<boolean>
   pickFolder(defaultPath?: string): Promise<string | null>
   ensureScratchDir(): Promise<string>
@@ -58,14 +212,11 @@ export interface Api {
   copyText(text: string): void
   revealFolder(path: string): void
   openExternal(url: string): void
+  openInTerminal(provider: ProviderId, resumeId?: string, cwd?: string): Promise<void>
   getPathForFile(file: File): string
   notify(title: string, body: string, key: string): void
   onFocusSession(cb: (key: string) => void): void
-  rememberCwd(provider: ProviderId, id: string, cwd: string): Promise<void>
-  ptyStart(opts: StartPtyOptions): Promise<void>
-  ptyWrite(key: string, data: string): void
-  ptyResize(key: string, cols: number, rows: number): void
-  ptyKill(key: string): Promise<void>
-  onPtyData(cb: (key: string, data: string) => void): void
-  onPtyExit(cb: (key: string, code: number) => void): void
+  sendPrompt(opts: SendPromptOptions): Promise<void>
+  stopPrompt(key: string): Promise<void>
+  onStreamEvent(cb: (ev: StreamEvent) => void): void
 }

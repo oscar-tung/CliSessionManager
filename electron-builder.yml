@@ -7,23 +7,20 @@ files:
   - out/**
   - package.json
 asar: true
-asarUnpack:
-  - node_modules/@lydell/**
 npmRebuild: false
+afterPack: scripts/afterPack.cjs
 win:
   target:
-    - nsis
     - zip
-nsis:
-  oneClick: false
-  allowToChangeInstallationDirectory: true
+  artifactName: cli-session-manager-${version}-win-${arch}.${ext}
 mac:
   target:
     - dmg
-    - zip
+  identity: null
+  artifactName: cli-session-manager-${version}-mac-${arch}.${ext}
   category: public.app-category.developer-tools
 linux:
   target:
     - AppImage
-    - deb
+  artifactName: cli-session-manager-${version}-linux-${arch}.${ext}
   category: Development

@@ -20,7 +20,7 @@
           <button id="btn-new" class="btn primary" title="開新 session (Ctrl+N)">＋ 新 session</button>
           <button id="btn-clean" class="btn icon" title="批次刪除 / 快速清理">🧹</button>
           <button id="btn-notify" class="btn icon" title="桌面通知：開啟">🔔</button>
-          <button id="btn-refresh" class="btn icon" title="重新整理">⟳</button>
+          <button id="btn-refresh" class="btn icon" title="重新整理與重新檢測 CLI">⟳</button>
         </div>
         <div class="search-row">
           <input id="search" type="search" placeholder="搜尋標題、目錄或 ID…" />
@@ -48,21 +48,49 @@
           <div class="h-actions">
             <button id="btn-pin" class="btn icon" title="釘選到最上方">📌</button>
             <button id="btn-rename" class="btn icon" title="重新命名">✎</button>
-            <button id="btn-restart" class="btn" title="重新啟動這個 session">重新啟動</button>
-            <button id="btn-close" class="btn" title="關閉終端（不刪除 session）">關閉終端</button>
+            <button id="btn-terminal" class="btn" title="在系統原生終端機開啟此對話">&gt;_ 終端機開啟</button>
             <button id="btn-delete" class="btn danger" title="刪除 session">刪除</button>
           </div>
         </header>
-        <div id="terms">
-          <div id="drop-overlay" hidden>
-            <div class="drop-box">放開滑鼠以貼上檔案路徑</div>
+
+        <section id="chat-pane" hidden>
+          <div id="messages"></div>
+
+          <div id="composer-wrap">
+            <div id="cli-toast" class="cli-toast" hidden></div>
+            <div id="cli-drawer" class="cli-drawer" hidden></div>
+            <div id="slash-menu" hidden></div>
+            <div class="composer-card" id="composer-card">
+              <textarea
+                id="composer-input"
+                rows="2"
+                placeholder="輸入訊息，或輸入 / 選擇 Skill…（Enter 送出 · Shift+Enter 換行）"
+              ></textarea>
+              <div class="composer-footer">
+                <div class="composer-selects">
+                  <select id="sel-model" title="模型（也可用 /model 切換）"></select>
+                  <select id="sel-effort" title="思考強度（也可用 /effort 切換）"></select>
+                  <button id="orch-pill" type="button" class="orch-pill" hidden title="點擊調整 Orchestrator 規劃 / 執行模型與思考強度"></button>
+                  <span id="mode-pill" class="mode-pill" hidden title="目前執行模式（輸入 /mode 切換）"></span>
+                </div>
+                <div class="composer-btns">
+                  <button id="btn-stop" class="btn stop-btn" hidden title="停止生成 (Esc)">■ 停止</button>
+                  <button id="btn-send" class="btn primary send-btn" title="送出 (Enter)">送出 ↵</button>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
+
+          <div id="drop-overlay" hidden>
+            <div class="drop-box">放開滑鼠以插入檔案路徑</div>
+          </div>
+        </section>
+
         <div id="empty">
           <div class="empty-inner">
             <h2>CLI Session Manager</h2>
-            <p>從左側點選一個 session 以繼續對話，或按「＋ 新 session」開始。</p>
-            <p class="hint">右鍵可釘選、改名或刪除 · 拖曳檔案進終端可貼路徑 · Ctrl+點擊網址開啟</p>
+            <p>從左側點選一個 session 瀏覽並繼續對話，或按「＋ 新 session」開始。</p>
+            <p class="hint">輸入 / 可直接選用 Skills · 拖曳檔案自動帶入路徑 · 點擊網址直接開啟</p>
           </div>
         </div>
       </main>
