@@ -1,6 +1,6 @@
 cask "cli-session-manager" do
   version "0.2.0"
-  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+  sha256 "c0e270de0f683acef29c22d070984674b0184a5b26392fdbdb88027af084c673"
 
   url "https://github.com/oscar-tung/CliSessionManager/releases/download/v0.2.0/cli-session-manager-0.2.0-mac-arm64.dmg"
   name "CLI Session Manager"

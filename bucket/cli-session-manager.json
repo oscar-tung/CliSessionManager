@@ -6,7 +6,7 @@
   "architecture": {
     "64bit": {
       "url": "https://github.com/oscar-tung/CliSessionManager/releases/download/v0.2.0/cli-session-manager-0.2.0-win-x64.zip",
-      "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+      "hash": "bfea56a349c8d68060d5c5101f3ce0fc2c9fb64ef3e8fecb472919b79181fb09"
     }
   },
   "shortcuts": [
