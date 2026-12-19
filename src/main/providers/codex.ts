@@ -1,7 +1,8 @@
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
-import type { SessionInfo } from '../../shared/types'
+import type { ChatMessage, SessionInfo } from '../../shared/types'
+import { summarizeToolArgs } from '../toolSummary'
 
 const UUID_EXACT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const UUID_TAIL = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i
@@ -165,4 +166,61 @@ export async function deleteCodexSession(id: string): Promise<void> {
   await fs.rm(resolved, { force: true })
   cache.delete(resolved)
   fileIndex.delete(id)
+}
+
+export async function loadCodexTranscript(id: string): Promise<{ messages: ChatMessage[]; cwd?: string }> {
+  const files: string[] = []
+  await collectJsonl(sessionsRoot(), files)
+  const target = files.find((f) => f.toLowerCase().endsWith(`${id.toLowerCase()}.jsonl`))
+  if (!target) return { messages: [] }
+
+  const raw = await fs.readFile(target, 'utf8')
+  const messages: ChatMessage[] = []
+  let cwd: string | undefined
+  let currentAssistant: ChatMessage | null = null
+
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    let o: any
+    try {
+      o = JSON.parse(trimmed)
+    } catch {
+      continue
+    }
+    const ts = o.timestamp ? new Date(o.timestamp).getTime() : undefined
+    if ((o.type === 'session_meta' || o.type === 'turn_context') && o.payload?.cwd && !cwd) {
+      cwd = o.payload.cwd
+    } else if (o.type === 'event_msg' && o.payload?.type === 'user_message') {
+      const txt = (o.payload.message ?? o.payload.text ?? '').trim()
+      if (!txt) continue
+      currentAssistant = null
+      messages.push({ id: `cx-u-${messages.length}`, role: 'user', text: txt, timestamp: ts })
+    } else if (o.type === 'event_msg' && o.payload?.type === 'agent_message') {
+      const txt = (o.payload.message ?? o.payload.text ?? '').trim()
+      if (!txt) continue
+      if (!currentAssistant) {
+        currentAssistant = { id: `cx-a-${messages.length}`, role: 'assistant', text: txt, timestamp: ts, tools: [] }
+        messages.push(currentAssistant)
+      } else {
+        currentAssistant.text += (currentAssistant.text ? '\n\n' : '') + txt
+      }
+    } else if (o.type === 'response_item' && o.payload?.type === 'function_call') {
+      if (!currentAssistant) {
+        currentAssistant = { id: `cx-a-${messages.length}`, role: 'assistant', text: '', timestamp: ts, tools: [] }
+        messages.push(currentAssistant)
+      }
+      currentAssistant.tools!.push({
+        id: o.payload.call_id || `tc-${currentAssistant.tools!.length}`,
+        name: o.payload.name || 'tool',
+        summary: summarizeToolArgs(o.payload.name || '', o.payload.arguments),
+        status: 'done'
+      })
+    }
+  }
+
+  return {
+    messages: messages.filter((m) => m.role === 'user' || m.text.trim() || (m.tools && m.tools.length > 0)),
+    cwd
+  }
 }

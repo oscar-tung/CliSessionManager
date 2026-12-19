@@ -1,7 +1,8 @@
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
-import type { SessionInfo } from '../../shared/types'
+import type { ChatMessage, SessionInfo } from '../../shared/types'
+import { summarizeToolArgs } from '../toolSummary'
 
 const ROOT = join(homedir(), '.claude', 'projects')
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -159,4 +160,138 @@ export async function deleteClaudeSession(id: string): Promise<void> {
     return
   }
   throw new Error('Session file not found')
+}
+
+export async function loadClaudeTranscript(id: string): Promise<{ messages: ChatMessage[]; cwd?: string }> {
+  let dirs: string[]
+  try {
+    dirs = await fs.readdir(ROOT)
+  } catch {
+    return { messages: [] }
+  }
+  let targetFile: string | null = null
+  for (const d of dirs) {
+    const f = resolve(ROOT, d, `${id}.jsonl`)
+    if (!f.startsWith(resolve(ROOT) + sep)) continue
+    try {
+      await fs.access(f)
+      targetFile = f
+      break
+    } catch {
+      /* continue */
+    }
+  }
+  if (!targetFile) return { messages: [] }
+
+  const raw = await fs.readFile(targetFile, 'utf8')
+  const messages: ChatMessage[] = []
+  const msgByApiId = new Map<string, ChatMessage>()
+  let cwd: string | undefined
+
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    let o: any
+    try {
+      o = JSON.parse(trimmed)
+    } catch {
+      continue
+    }
+    if (!cwd && typeof o.cwd === 'string') cwd = o.cwd
+    if (o.isSidechain || o.isMeta) continue
+
+    if (o.type === 'user' && o.message?.role === 'user') {
+      const content = o.message.content
+      // Skip pure tool_result user turns (mark matching tool calls done instead)
+      if (Array.isArray(content) && content.every((p: any) => p?.type === 'tool_result')) {
+        for (const p of content) {
+          markToolStatus(messages, p.tool_use_id, Boolean(p.is_error))
+        }
+        continue
+      }
+      const txt = extractClaudeUserText(content)
+      if (!txt) continue
+      messages.push({
+        id: o.uuid || `u-${messages.length}`,
+        role: 'user',
+        text: txt,
+        timestamp: o.timestamp ? new Date(o.timestamp).getTime() : undefined
+      })
+    } else if (o.type === 'assistant' && o.message?.role === 'assistant') {
+      const apiId: string = o.message.id || o.uuid || `a-${messages.length}`
+      let entry = msgByApiId.get(apiId)
+      if (!entry) {
+        entry = {
+          id: apiId,
+          role: 'assistant',
+          text: '',
+          model: o.message.model,
+          timestamp: o.timestamp ? new Date(o.timestamp).getTime() : undefined,
+          tools: []
+        }
+        msgByApiId.set(apiId, entry)
+        messages.push(entry)
+      }
+      const parts = Array.isArray(o.message.content) ? o.message.content : []
+      for (const p of parts) {
+        if (!p) continue
+        if (p.type === 'text' && typeof p.text === 'string' && p.text) {
+          // Claude JSONL records each content block in separate assistant lines sharing message.id
+          if (!entry.text) entry.text = p.text
+          else if (!entry.text.endsWith(p.text)) entry.text += (entry.text ? '\n\n' : '') + p.text
+        } else if (p.type === 'thinking' && typeof p.thinking === 'string' && p.thinking.trim()) {
+          entry.thinking = (entry.thinking ? entry.thinking + '\n' : '') + p.thinking.trim()
+        } else if (p.type === 'tool_use' && typeof p.name === 'string') {
+          const tid = p.id || `${p.name}-${entry.tools!.length}`
+          if (!entry.tools!.some((t) => t.id === tid)) {
+            entry.tools!.push({
+              id: tid,
+              name: p.name,
+              summary: summarizeToolArgs(p.name, p.input),
+              status: 'done'
+            })
+          }
+        }
+      }
+    }
+  }
+
+  const cleaned = messages.filter((m) => m.role === 'user' || m.text.trim() || (m.tools && m.tools.length > 0))
+  return { messages: cleaned, cwd }
+}
+
+function extractClaudeUserText(content: unknown): string | undefined {
+  let text = ''
+  if (typeof content === 'string') {
+    text = content
+  } else if (Array.isArray(content)) {
+    const texts = content
+      .filter((p: any) => p?.type === 'text' && typeof p.text === 'string')
+      .map((p: any) => p.text)
+    text = texts.join('\n')
+  }
+  text = text.trim()
+  if (!text || text.startsWith('<local-command') || text.startsWith('<command-name>') || text.startsWith('Caveat:')) {
+    // Extract slash command invocation if wrapped in `<command-name>/foo</command-name>`
+    const cmdMatch = text.match(/<command-name>([^<]+)<\/command-name>/)
+    const argsMatch = text.match(/<command-args>([\s\S]*?)<\/command-args>/)
+    if (cmdMatch) {
+      return `${cmdMatch[1].trim()} ${(argsMatch?.[1] ?? '').trim()}`.trim()
+    }
+    return undefined
+  }
+  return text
+}
+
+function markToolStatus(messages: ChatMessage[], toolId: string | undefined, isError: boolean) {
+  if (!toolId) return
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const tools = messages[i].tools
+    if (!tools) continue
+    const hit = tools.find((t) => t.id === toolId)
+    if (hit) {
+      hit.status = isError ? 'error' : 'done'
+      return
+    }
+  }
 }

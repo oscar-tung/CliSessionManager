@@ -1,15 +1,9 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { ALL_PROVIDERS, PROVIDERS } from '../shared/providers'
 import type { CliStatus, ProviderId } from '../shared/types'
 import { getShellEnv } from './shellEnv'
-
-const HINTS: Record<ProviderId, string> = {
-  claude: 'npm install -g @anthropic-ai/claude-code',
-  agy: '請安裝 Google Antigravity CLI 並確認 agy 已加入 PATH',
-  codex: 'npm install -g @openai/codex',
-  opencode: 'npm install -g opencode-ai'
-}
 
 export interface ResolvedCli {
   file: string
@@ -81,8 +75,7 @@ let cachedStatus: Record<ProviderId, CliStatus> | null = null
 export async function checkAllClis(force = false): Promise<Record<ProviderId, CliStatus>> {
   if (cachedStatus && !force) return cachedStatus
   const env = await getShellEnv()
-  const providers: ProviderId[] = ['claude', 'agy', 'codex', 'opencode']
-  const entries = await Promise.all(providers.map((p) => probeCli(p, env)))
+  const entries = await Promise.all(ALL_PROVIDERS.map((p) => probeCli(p, env)))
   cachedStatus = {
     claude: entries[0],
     agy: entries[1],
@@ -93,9 +86,10 @@ export async function checkAllClis(force = false): Promise<Record<ProviderId, Cl
 }
 
 async function probeCli(provider: ProviderId, env: NodeJS.ProcessEnv): Promise<CliStatus> {
+  const hint = PROVIDERS[provider].installHint
   const resolved = resolveCliBinary(provider, env)
   if (!resolved) {
-    return { provider, installed: false, installHint: HINTS[provider] }
+    return { provider, installed: false, installHint: hint }
   }
   return new Promise<CliStatus>((res) => {
     execFile(
@@ -104,11 +98,11 @@ async function probeCli(provider: ProviderId, env: NodeJS.ProcessEnv): Promise<C
       { env, timeout: 8000, windowsHide: true },
       (err, stdout, stderr) => {
         if (err) {
-          res({ provider, installed: false, installHint: HINTS[provider] })
+          res({ provider, installed: false, installHint: hint })
           return
         }
         const ver = (stdout || stderr || '').trim().split(/\r?\n/)[0]?.trim()
-        res({ provider, installed: true, version: ver || undefined, installHint: HINTS[provider] })
+        res({ provider, installed: true, version: ver || undefined, installHint: hint })
       }
     )
   })

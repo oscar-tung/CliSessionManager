@@ -44,7 +44,7 @@ export async function getProviderCapabilities(provider: ProviderId): Promise<Pro
 async function loadClaudeCapabilities(): Promise<ProviderCapabilities> {
   const home = homedir()
   let defaultModel: string | undefined
-  let defaultMode: string | undefined = 'auto'
+  let defaultMode: string | undefined = 'default'
   let defaultEffort: string | undefined
 
   try {
@@ -226,6 +226,7 @@ async function loadAgyCapabilities(): Promise<ProviderCapabilities> {
   const home = homedir()
   const agyDir = join(home, '.gemini', 'antigravity-cli')
   let defaultModel: string | undefined
+  let defaultMode = 'default'
   let defaultEffort: string | undefined
   let rawSettingsModel = ''
   let rawOrchPlanner: string | undefined
@@ -238,6 +239,9 @@ async function loadAgyCapabilities(): Promise<ProviderCapabilities> {
       const parsed = parseAgyModelLabel(rawSettingsModel)
       defaultModel = parsed.modelLabel
       if (parsed.effort) defaultEffort = parsed.effort
+    }
+    if (typeof settings.mode === 'string' && settings.mode.trim()) {
+      defaultMode = settings.mode.trim()
     }
     if (typeof settings.orchestrator?.planner === 'string') {
       rawOrchPlanner = settings.orchestrator.planner
@@ -398,7 +402,7 @@ async function loadAgyCapabilities(): Promise<ProviderCapabilities> {
   return {
     provider: 'agy',
     defaultModel,
-    defaultMode: 'auto',
+    defaultMode,
     defaultEffort,
     models: finalModels,
     modes: AGY_MODES,

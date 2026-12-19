@@ -1,12 +1,9 @@
-import { spawn } from 'node:child_process'
 import { existsSync, promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { PROVIDERS } from '../shared/providers'
 import type { CliConfigInfo, McpRunResult, PluginInfo, ProviderId, UsageInfo, UsageQuotaRow } from '../shared/types'
-import { resolveCliBinary } from './cliDetect'
-import { getShellEnv } from './shellEnv'
-
-const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g
+import { execCliCapture } from './cliExec'
 
 const ALLOWED_SUBCOMMANDS: Record<ProviderId, Set<string>> = {
   claude: new Set(['doctor', 'auth', 'plugin', 'plugins', 'agents', 'mcp', '--version']),
@@ -25,53 +22,15 @@ export async function runCliSubcommand(
   if (!sub || !ALLOWED_SUBCOMMANDS[provider].has(sub)) {
     return { code: 1, output: `不支援的子指令：${sub || '(空)'}` }
   }
-  const env = await getShellEnv()
-  const resolved = resolveCliBinary(provider, env)
-  if (!resolved) return { code: 127, output: `找不到 ${provider} CLI，請先安裝。` }
-  const dir = cwd && existsSync(cwd) ? cwd : homedir()
-
-  return new Promise((resolve) => {
-    let out = ''
-    let done = false
-    const child = spawn(resolved.file, [...resolved.prefixArgs, ...args], {
-      cwd: dir,
-      env: { ...(env as NodeJS.ProcessEnv), NO_COLOR: '1', FORCE_COLOR: '0' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true
-    })
-    const finish = (code: number) => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      resolve({ code, output: out.replace(ANSI, '').replace(/\r/g, '').trim() })
-    }
-    const timer = setTimeout(() => {
-      try {
-        child.kill()
-      } catch {
-        /* ignore */
-      }
-      out += '\n（逾時）'
-      finish(124)
-    }, timeoutMs)
-    child.stdout?.setEncoding('utf8')
-    child.stderr?.setEncoding('utf8')
-    child.stdout?.on('data', (d: string) => (out += d))
-    child.stderr?.on('data', (d: string) => (out += d))
-    child.on('error', (e) => {
-      out += e.message
-      finish(1)
-    })
-    child.on('close', (code) => finish(code ?? 0))
-  })
+  return execCliCapture(provider, args, cwd, timeoutMs)
 }
 
 export async function listCliPlugins(
   provider: ProviderId,
   cwd?: string
 ): Promise<{ plugins: PluginInfo[]; raw: string; code: number }> {
-  if (provider === 'codex') {
-    return { plugins: [], raw: 'Codex CLI 目前不提供獨立 plugin 管理指令。', code: 0 }
+  if (!PROVIDERS[provider].supportsPluginsCmd) {
+    return { plugins: [], raw: `${PROVIDERS[provider].name} CLI 目前不提供獨立 plugin 管理指令。`, code: 0 }
   }
   const r = await runCliSubcommand(provider, ['plugin', 'list'], cwd)
   const plugins: PluginInfo[] = []

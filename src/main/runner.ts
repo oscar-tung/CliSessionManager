@@ -2,10 +2,10 @@ import { ChildProcess, execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import type { PermissionOption, ProviderId, SendPromptOptions, StreamEvent } from '../shared/types'
-import { AcpClient } from './agyAcp'
+import { AcpClient } from './acpClient'
 import { resolveCliBinary } from './cliDetect'
 import { getShellEnv } from './shellEnv'
-import { summarizeToolArgs } from './transcripts'
+import { summarizeToolArgs } from './toolSummary'
 
 const SAFE_ID = /^[0-9A-Za-z_-]+$/
 const SAFE_TOKEN = /^[0-9A-Za-z._:-]+$/
@@ -81,7 +81,6 @@ export class StreamRunner {
         return
       }
       if (o.provider === 'claude') this.parseClaudeEvent(o.key, obj, claudeBlocks, child)
-      else if (o.provider === 'agy') this.parseAgyEvent(o.key, obj)
       else this.parseCodexEvent(o.key, obj)
     }
 
@@ -141,10 +140,18 @@ export class StreamRunner {
           : req.input
             ? JSON.stringify(req.input, null, 2)
             : undefined)
+      const rawTool = String(req.tool_name || '')
+      const isEditTool =
+        /^(Edit|Write|MultiEdit|NotebookEdit)$/i.test(rawTool) ||
+        (Array.isArray(req.permission_suggestions) &&
+          req.permission_suggestions.some((s: any) => s?.type === 'setMode' && s?.mode === 'acceptEdits'))
+
       const options: PermissionOption[] = [
         { optionId: 'allow', name: '允許一次', kind: 'allow_once' }
       ]
-      if (Array.isArray(req.permission_suggestions) && req.permission_suggestions.length > 0) {
+      if (isEditTool) {
+        options.push({ optionId: '__accept_edits__', name: '允許並自動接受本對話編輯', kind: 'allow_always' })
+      } else if (Array.isArray(req.permission_suggestions) && req.permission_suggestions.length > 0) {
         options.push({ optionId: 'allow_always', name: '總是允許', kind: 'allow_always' })
       }
       options.push({ optionId: 'deny', name: '拒絕', kind: 'reject_once' })
@@ -227,55 +234,6 @@ export class StreamRunner {
     }
   }
 
-  // ---------------------------------------------------------------- Antigravity stream-json parser
-  private parseAgyEvent(key: string, obj: any) {
-    if (obj.event === 'init') {
-      if (obj.conversation_id) {
-        this.emit({
-          type: 'session',
-          key,
-          sessionId: obj.conversation_id,
-          model: typeof obj.init?.model === 'string' ? obj.init.model : undefined
-        })
-      }
-      return
-    }
-    if (obj.event === 'step_update' && obj.step_update) {
-      const su = obj.step_update
-      if (su.conversation_id) this.emit({ type: 'session', key, sessionId: su.conversation_id })
-      if (su.step_type === 'user_input') return
-      if (su.step_type === 'agent_response') {
-        if (typeof su.thinking_delta === 'string' && su.thinking_delta) {
-          this.emit({ type: 'thinking_delta', key, delta: su.thinking_delta })
-        }
-        if (typeof su.text_delta === 'string' && su.text_delta) {
-          this.emit({ type: 'text_delta', key, delta: su.text_delta })
-        }
-      } else if (typeof su.step_type === 'string') {
-        const tid = `step-${su.step_index ?? su.step_type}`
-        const toolName = su.tool_name || su.step_type
-        const summary = su.summary || su.command || su.path || undefined
-        if (su.state === 'ACTIVE' || su.state === 'RUNNING' || su.state === 'PENDING') {
-          this.emit({ type: 'tool_start', key, id: tid, name: toolName, summary })
-        } else if (su.state === 'DONE' || su.state === 'FAILED' || su.state === 'ERROR') {
-          this.emit({ type: 'tool_start', key, id: tid, name: toolName, summary })
-          this.emit({ type: 'tool_done', key, id: tid, isError: su.state !== 'DONE' })
-        }
-      }
-      return
-    }
-    if (obj.event === 'result' && obj.result) {
-      const r = obj.result
-      if (r.conversation_id) this.emit({ type: 'session', key, sessionId: r.conversation_id })
-      if (r.status && r.status !== 'SUCCESS' && r.error) {
-        this.emit({ type: 'error', key, message: String(r.error) })
-      } else if (typeof r.response === 'string' && r.response.trim()) {
-        // Ensure final text is present even if deltas weren't emitted
-        this.emit({ type: 'replace_text', key, text: r.response })
-      }
-    }
-  }
-
   // ---------------------------------------------------------------- Codex `--json` parser
   private parseCodexEvent(key: string, obj: any) {
     if (obj.type === 'thread.started' && obj.thread_id) {
@@ -320,8 +278,16 @@ export class StreamRunner {
     this.claudePerms.delete(requestId)
 
     let response: Record<string, unknown>
+    let switchedMode: string | undefined
     if (optionId === 'allow') {
       response = { behavior: 'allow', updatedInput: entry.input }
+    } else if (optionId === '__accept_edits__') {
+      switchedMode = 'acceptEdits'
+      response = {
+        behavior: 'allow',
+        updatedInput: entry.input,
+        updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }]
+      }
     } else if (optionId === 'allow_always') {
       response = {
         behavior: 'allow',
@@ -339,6 +305,9 @@ export class StreamRunner {
           response: { subtype: 'success', request_id: requestId, response }
         }) + '\n'
       )
+    }
+    if (switchedMode) {
+      this.emit({ type: 'mode_changed', key, mode: switchedMode })
     }
     this.emit({ type: 'permission_resolved', key, requestId })
     return true
@@ -381,6 +350,11 @@ export class StreamRunner {
     })
   }
 
+  resetProvider(provider: ProviderId): void {
+    if (provider === 'agy') this.agyAcp.shutdown()
+    else if (provider === 'opencode') this.opencodeAcp.shutdown()
+  }
+
   stopAll(): void {
     this.agyAcp.shutdown()
     this.opencodeAcp.shutdown()
@@ -411,32 +385,6 @@ function buildCliArgs(o: SendPromptOptions): string[] {
     return args
   }
 
-  if (o.provider === 'agy') {
-    const args = ['--output-format', 'stream-json']
-    if (o.resumeId && SAFE_ID.test(o.resumeId)) args.push('--conversation', o.resumeId)
-    if (o.model && SAFE_TOKEN.test(o.model)) args.push('--model', o.model)
-    if (o.mode && SAFE_TOKEN.test(o.mode)) args.push('--mode', o.mode)
-    if (
-      o.orchestrator &&
-      SAFE_TOKEN.test(o.orchestrator.planner) &&
-      SAFE_TOKEN.test(o.orchestrator.executor)
-    ) {
-      args.push(
-        '--settings',
-        JSON.stringify({
-          orchestrator: {
-            planner: o.orchestrator.planner,
-            executor: o.orchestrator.executor
-          }
-        })
-      )
-    } else if (o.effort && SAFE_TOKEN.test(o.effort)) {
-      args.push('--effort', o.effort)
-    }
-    args.push('-p', o.prompt)
-    return args
-  }
-
   // Codex CLI
   const args = ['exec', '--json']
   if (o.model && SAFE_TOKEN.test(o.model)) args.push('--model', o.model)
@@ -448,68 +396,4 @@ function buildCliArgs(o: SendPromptOptions): string[] {
     args.push(o.prompt)
   }
   return args
-}
-
-/**
- * Launch the session inside the user's native OS terminal (Windows Terminal / cmd, macOS Terminal, Linux terminal)
- * as an escape hatch for interactive TUI commands like `/doctor` or `/mcp`.
- */
-export async function openInSystemTerminal(
-  provider: ProviderId,
-  resumeId?: string,
-  cwd?: string
-): Promise<void> {
-  const dir = cwd && existsSync(cwd) ? cwd : homedir()
-  const safeResume = resumeId && SAFE_ID.test(resumeId) ? resumeId : undefined
-  const cmdParts: string[] = [provider]
-  if (safeResume) {
-    if (provider === 'claude') cmdParts.push('--resume', safeResume)
-    else if (provider === 'agy') cmdParts.push('--conversation', safeResume)
-    else if (provider === 'opencode') cmdParts.push('-s', safeResume)
-    else cmdParts.push('resume', safeResume)
-  }
-  const cmdLine = cmdParts.join(' ')
-
-  if (process.platform === 'win32') {
-    const env = await getShellEnv()
-    const pathDirs = (env.PATH || process.env.PATH || '').split(';')
-    const hasWt = pathDirs.some((d) => existsSync(`${d.trim()}\\wt.exe`))
-    if (hasWt) {
-      spawn('wt.exe', ['-d', dir, 'cmd.exe', '/k', cmdLine], { detached: true, stdio: 'ignore' }).unref()
-    } else {
-      spawn('cmd.exe', ['/c', 'start', '""', '/d', dir, 'cmd.exe', '/k', cmdLine], {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true
-      }).unref()
-    }
-    return
-  }
-
-  if (process.platform === 'darwin') {
-    const escapedDir = dir.replace(/'/g, "'\\''")
-    const script = `tell application "Terminal"
-  activate
-  do script "cd '${escapedDir}' && ${cmdLine}"
-end tell`
-    spawn('osascript', ['-e', script], { detached: true, stdio: 'ignore' }).unref()
-    return
-  }
-
-  // Linux: probe common desktop terminal emulators
-  const env = await getShellEnv()
-  const linuxTerms: [string, string[]][] = [
-    ['x-terminal-emulator', ['-e', 'bash', '-ilc', `cd "${dir.replace(/"/g, '\\"')}" && ${cmdLine}; exec bash`]],
-    ['gnome-terminal', ['--', 'bash', '-ilc', `cd "${dir.replace(/"/g, '\\"')}" && ${cmdLine}; exec bash`]],
-    ['konsole', ['--workdir', dir, '-e', 'bash', '-ilc', `${cmdLine}; exec bash`]],
-    ['xfce4-terminal', ['--working-directory', dir, '-e', `bash -ilc '${cmdLine}; exec bash'`]],
-    ['xterm', ['-e', `cd "${dir.replace(/"/g, '\\"')}" && ${cmdLine}; exec bash`]]
-  ]
-  const pathDirs = (env.PATH || '/usr/bin:/bin').split(':')
-  for (const [bin, tArgs] of linuxTerms) {
-    if (pathDirs.some((d) => existsSync(`${d}/${bin}`))) {
-      spawn(bin, tArgs, { cwd: dir, env: env as NodeJS.ProcessEnv, detached: true, stdio: 'ignore' }).unref()
-      return
-    }
-  }
 }

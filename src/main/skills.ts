@@ -34,6 +34,8 @@ const CORE_COMMANDS: Record<ProviderId, SlashSkill[]> = {
     { name: 'simplify', description: '檢視並精簡剛修改的程式碼品質與效率', source: 'command' },
     { name: 'goal', argsHint: '<目標>', description: '長時徹底執行直到目標完全達成', source: 'command' },
     { name: 'ultrareview', description: '執行深度多代理程式碼審查', source: 'command' },
+    { name: 'login', description: '登入或重新驗證帳號（開啟瀏覽器 OAuth / 登入精靈）', source: 'command' },
+    { name: 'logout', description: '登出目前 CLI 帳號', source: 'command' },
     { name: 'terminal', description: '在系統原生終端機開啟並接續此對話', source: 'command' }
   ],
   agy: [
@@ -64,6 +66,8 @@ const CORE_COMMANDS: Record<ProviderId, SlashSkill[]> = {
     { name: 'learn', argsHint: '[說明]', description: '將這次修正經驗持久化記住供未來任務使用', source: 'command' },
     { name: 'schedule', argsHint: '<排程>', description: '建立定時或週期性執行的代理任務', source: 'command' },
     { name: 'browser', argsHint: '<任務>', description: '啟動瀏覽器操作與網頁互動任務', source: 'command' },
+    { name: 'login', description: '登入或重新驗證帳號（開啟瀏覽器 OAuth / 登入精靈）', source: 'command' },
+    { name: 'logout', description: '登出目前 CLI 帳號', source: 'command' },
     { name: 'terminal', description: '在系統原生終端機開啟並接續此對話', source: 'command' }
   ],
   codex: [
@@ -83,6 +87,8 @@ const CORE_COMMANDS: Record<ProviderId, SlashSkill[]> = {
     { name: 'new', description: '在目前目錄開啟新對話', source: 'command' },
     { name: 'rename', argsHint: '<標題>', description: '重新命名目前對話標題', source: 'command' },
     { name: 'review', description: '審查目前工作區的程式碼變更', source: 'command' },
+    { name: 'login', description: '登入或重新驗證帳號（開啟瀏覽器 OAuth / 登入精靈）', source: 'command' },
+    { name: 'logout', description: '登出目前 CLI 帳號', source: 'command' },
     { name: 'terminal', description: '在系統原生終端機開啟並接續此對話', source: 'command' }
   ],
   opencode: [
@@ -102,6 +108,8 @@ const CORE_COMMANDS: Record<ProviderId, SlashSkill[]> = {
     { name: 'new', description: '在目前目錄開啟新對話', source: 'command' },
     { name: 'rename', argsHint: '<標題>', description: '重新命名目前對話標題', source: 'command' },
     { name: 'plan', argsHint: '[任務]', description: '切換至唯讀規劃模式或針對任務先做規劃', source: 'command' },
+    { name: 'login', description: '登入或重新驗證帳號（開啟瀏覽器 OAuth / 登入精靈）', source: 'command' },
+    { name: 'logout', description: '登出目前 CLI 帳號', source: 'command' },
     { name: 'terminal', description: '在系統原生終端機開啟並接續此對話', source: 'command' }
   ]
 }

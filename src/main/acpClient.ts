@@ -7,9 +7,10 @@ import type {
   SendPromptOptions,
   StreamEvent
 } from '../shared/types'
+import pkg from '../../package.json'
 import { resolveCliBinary } from './cliDetect'
 import { getShellEnv } from './shellEnv'
-import { summarizeToolArgs } from './transcripts'
+import { summarizeToolArgs } from './toolSummary'
 
 interface PendingRpc {
   resolve: (value: any) => void
@@ -18,6 +19,7 @@ interface PendingRpc {
 
 interface PendingPermission {
   key: string
+  sessionId: string
   rpcId: string | number
   options: PermissionOption[]
 }
@@ -105,7 +107,7 @@ export class AcpClient {
 
     await this.request('initialize', {
       protocolVersion: 1,
-      clientInfo: { name: 'cli-session-manager', version: '0.3.0' }
+      clientInfo: { name: pkg.name || 'cli-session-manager', version: pkg.version || '0.3.0' }
     })
   }
 
@@ -235,7 +237,18 @@ export class AcpClient {
           { optionId: 'deny', name: '拒絕', kind: 'reject_once' }
         ]
 
-    this.pendingPerms.set(requestId, { key, rpcId, options })
+    const isEditTool =
+      tc.kind === 'edit' || /\b(edit|write|replace|patch|create|modify)\b/i.test(`${tc.kind ?? ''} ${toolName}`)
+    if (this.provider === 'agy' && isEditTool && !options.some((o) => o.kind === 'allow_always')) {
+      const allowIdx = options.findIndex((o) => o.kind === 'allow_once')
+      options.splice(allowIdx >= 0 ? allowIdx + 1 : 1, 0, {
+        optionId: '__accept_edits__',
+        name: '允許並自動接受本對話編輯',
+        kind: 'allow_always'
+      })
+    }
+
+    this.pendingPerms.set(requestId, { key, sessionId, rpcId, options })
     const request: PermissionRequestPayload = {
       requestId,
       toolName,
@@ -378,6 +391,22 @@ export class AcpClient {
     const entry = this.pendingPerms.get(requestId)
     if (!entry || entry.key !== key) return false
     this.pendingPerms.delete(requestId)
+
+    if (optionId === '__accept_edits__') {
+      const realOpt = entry.options.find((o) => o.kind === 'allow_once')?.optionId || 'allow'
+      void this.request('session/set_mode', { sessionId: entry.sessionId, modeId: 'accept-edits' }).catch(() =>
+        this.request('session/set_config_option', {
+          sessionId: entry.sessionId,
+          configId: 'mode',
+          value: 'accept-edits'
+        }).catch(() => {})
+      )
+      this.respond(entry.rpcId, { outcome: { outcome: 'selected', optionId: realOpt } })
+      this.emit({ type: 'mode_changed', key, mode: 'accept-edits' })
+      this.emit({ type: 'permission_resolved', key, requestId })
+      return true
+    }
+
     this.respond(entry.rpcId, { outcome: { outcome: 'selected', optionId } })
     this.emit({ type: 'permission_resolved', key, requestId })
     return true

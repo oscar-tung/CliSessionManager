@@ -189,9 +189,19 @@ export type StreamEvent =
   | { type: 'tool_done'; key: string; id?: string; isError?: boolean }
   | { type: 'permission_request'; key: string; request: PermissionRequestPayload }
   | { type: 'permission_resolved'; key: string; requestId: string }
+  | { type: 'mode_changed'; key: string; mode: string }
   | { type: 'replace_text'; key: string; text: string }
   | { type: 'error'; key: string; message: string }
   | { type: 'done'; key: string; exitCode: number }
+
+export interface AuthStatusInfo {
+  provider: ProviderId
+  loggedIn: boolean
+  account?: string
+  method?: string
+  detail?: string
+  raw: string
+}
 
 export type SessionMenuAction =
   | 'open'
@@ -221,7 +231,6 @@ export interface Api {
   deleteSessions(provider: ProviderId, ids: string[]): Promise<{ deleted: number; failed: number }>
   updateMeta(provider: ProviderId, id: string, patch: SessionMeta): Promise<void>
   rememberCwd(provider: ProviderId, id: string, cwd: string): Promise<void>
-  confirm(message: string, detail?: string): Promise<boolean>
   pickFolder(defaultPath?: string): Promise<string | null>
   ensureScratchDir(): Promise<string>
   sessionMenu(opts: { pinned: boolean }): Promise<SessionMenuAction>
@@ -229,6 +238,11 @@ export interface Api {
   revealFolder(path: string): void
   openExternal(url: string): void
   openInTerminal(provider: ProviderId, resumeId?: string, cwd?: string): Promise<void>
+  getAuthStatus(provider: ProviderId): Promise<AuthStatusInfo>
+  cliLogin(provider: ProviderId, mode?: string, cwd?: string): Promise<McpRunResult>
+  cancelCliLogin(provider: ProviderId): Promise<void>
+  cliLogout(provider: ProviderId, cwd?: string): Promise<McpRunResult>
+  openAuthTerminal(provider: ProviderId, action: 'login' | 'logout', extraArgs?: string[], cwd?: string): Promise<void>
   getPathForFile(file: File): string
   notify(title: string, body: string, key: string): void
   onFocusSession(cb: (key: string) => void): void

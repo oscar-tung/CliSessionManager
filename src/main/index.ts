@@ -2,6 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, scr
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import type { ProviderId, SendPromptOptions, SessionMeta, SessionMenuAction } from '../shared/types'
+import { cancelCliLogin, getAuthStatus, logoutCli, openAuthInTerminal, startCliLogin } from './auth'
 import { checkAllClis } from './cliDetect'
 import { getProviderCapabilities } from './models'
 import { listMcp, runMcp } from './mcp'
@@ -10,8 +11,9 @@ import { deleteAgySession, listAgySessions } from './providers/agy'
 import { deleteClaudeSession, listClaudeSessions } from './providers/claude'
 import { deleteCodexSession, listCodexSessions } from './providers/codex'
 import { deleteOpencodeSession, listOpencodeSessions } from './providers/opencode'
-import { openInSystemTerminal, StreamRunner } from './runner'
+import { StreamRunner } from './runner'
 import { discoverSkills } from './skills'
+import { openInSystemTerminal } from './terminal'
 import { loadSessionTranscript } from './transcripts'
 
 let win: BrowserWindow | null = null
@@ -199,18 +201,6 @@ function registerIpc() {
     updateMeta(provider, id, { cwd })
   )
 
-  ipcMain.handle('dialog:confirm', async (_e, message: string, detail?: string) => {
-    const r = await dialog.showMessageBox(win!, {
-      type: 'warning',
-      buttons: ['刪除', '取消'],
-      defaultId: 1,
-      cancelId: 1,
-      message,
-      detail
-    })
-    return r.response === 0
-  })
-
   ipcMain.handle('dialog:pickFolder', async (_e, defaultPath?: string) => {
     const r = await dialog.showOpenDialog(win!, {
       title: '選擇工作目錄',
@@ -274,6 +264,26 @@ function registerIpc() {
   ipcMain.handle('stream:replyPermission', (_e, key: string, requestId: string, optionId: string) => {
     runner.replyPermission(key, requestId, optionId)
   })
+
+  ipcMain.handle('auth:status', (_e, provider: ProviderId) => getAuthStatus(provider))
+  ipcMain.handle('auth:login', async (_e, provider: ProviderId, mode?: string, cwd?: string) => {
+    const res = await startCliLogin(provider, mode, cwd)
+    runner.resetProvider(provider)
+    return res
+  })
+  ipcMain.handle('auth:cancelLogin', (_e, provider: ProviderId) => {
+    cancelCliLogin(provider)
+  })
+  ipcMain.handle('auth:logout', async (_e, provider: ProviderId, cwd?: string) => {
+    const res = await logoutCli(provider, cwd)
+    runner.resetProvider(provider)
+    return res
+  })
+  ipcMain.handle(
+    'auth:openTerminal',
+    (_e, provider: ProviderId, action: 'login' | 'logout', extraArgs?: string[], cwd?: string) =>
+      openAuthInTerminal(provider, action, extraArgs, cwd)
+  )
 }
 
 app.whenReady().then(() => {
