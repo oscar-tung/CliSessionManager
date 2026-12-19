@@ -11,7 +11,8 @@ const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g
 const ALLOWED_SUBCOMMANDS: Record<ProviderId, Set<string>> = {
   claude: new Set(['doctor', 'auth', 'plugin', 'plugins', 'agents', 'mcp', '--version']),
   agy: new Set(['usage', 'agent', 'agents', 'plugin', 'plugins', 'changelog', 'mcp', 'models', '--version']),
-  codex: new Set(['mcp', '--version'])
+  codex: new Set(['mcp', '--version']),
+  opencode: new Set(['mcp', 'plugin', 'models', 'stats', '--version'])
 }
 
 export async function runCliSubcommand(
@@ -149,18 +150,28 @@ export async function getCliUsage(provider: ProviderId): Promise<UsageInfo> {
     }
   }
 
+  if (provider === 'opencode') {
+    const r = await runCliSubcommand('opencode', ['stats', '--days', '7'])
+    return { provider, raw: r.output }
+  }
+
   const r = await runCliSubcommand('codex', ['--version'])
   return { provider, raw: r.output }
 }
 
 export async function readCliConfig(provider: ProviderId): Promise<CliConfigInfo> {
   const home = homedir()
-  const path =
-    provider === 'claude'
-      ? join(home, '.claude', 'settings.json')
-      : provider === 'agy'
-        ? join(home, '.gemini', 'antigravity-cli', 'settings.json')
-        : join(process.env.CODEX_HOME || join(home, '.codex'), 'config.toml')
+  let path: string
+  if (provider === 'claude') {
+    path = join(home, '.claude', 'settings.json')
+  } else if (provider === 'agy') {
+    path = join(home, '.gemini', 'antigravity-cli', 'settings.json')
+  } else if (provider === 'opencode') {
+    const jsonc = join(home, '.config', 'opencode', 'opencode.jsonc')
+    path = existsSync(jsonc) ? jsonc : join(home, '.config', 'opencode', 'opencode.json')
+  } else {
+    path = join(process.env.CODEX_HOME || join(home, '.codex'), 'config.toml')
+  }
 
   try {
     const raw = await fs.readFile(path, 'utf8')

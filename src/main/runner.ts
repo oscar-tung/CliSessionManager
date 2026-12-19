@@ -1,23 +1,40 @@
 import { ChildProcess, execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import type { ProviderId, SendPromptOptions, StreamEvent } from '../shared/types'
+import type { PermissionOption, ProviderId, SendPromptOptions, StreamEvent } from '../shared/types'
+import { AcpClient } from './agyAcp'
 import { resolveCliBinary } from './cliDetect'
 import { getShellEnv } from './shellEnv'
 import { summarizeToolArgs } from './transcripts'
 
-const SAFE_ID = /^[0-9A-Za-z-]+$/
+const SAFE_ID = /^[0-9A-Za-z_-]+$/
 const SAFE_TOKEN = /^[0-9A-Za-z._:-]+$/
 
 type Emit = (ev: StreamEvent) => void
 
 export class StreamRunner {
   private procs = new Map<string, ChildProcess>()
+  private agyAcp: AcpClient
+  private opencodeAcp: AcpClient
+  private claudePerms = new Map<
+    string,
+    { key: string; child: ChildProcess; input: any; suggestions?: any[] }
+  >()
 
-  constructor(private emit: Emit) {}
+  constructor(private emit: Emit) {
+    this.agyAcp = new AcpClient('agy', ['acp', '--stdio'], emit)
+    this.opencodeAcp = new AcpClient('opencode', ['acp'], emit)
+  }
 
   async send(o: SendPromptOptions): Promise<void> {
     await this.stop(o.key)
+
+    if (o.provider === 'agy') {
+      return this.agyAcp.send(o)
+    }
+    if (o.provider === 'opencode') {
+      return this.opencodeAcp.send(o)
+    }
 
     const env = await getShellEnv()
     const resolved = resolveCliBinary(o.provider, env)
@@ -37,11 +54,17 @@ export class StreamRunner {
     const child = spawn(resolved.file, args, {
       cwd,
       env: env as NodeJS.ProcessEnv,
-      // `ignore` on stdin prevents Claude CLI's 3-second stdin wait & avoids hanging on prompts
-      stdio: ['ignore', 'pipe', 'pipe'],
+      // Claude needs open stdin for stream-json input + bidirectional control_response; others ignore stdin
+      stdio: [o.provider === 'claude' ? 'pipe' : 'ignore', 'pipe', 'pipe'],
       windowsHide: true
     })
     this.procs.set(o.key, child)
+
+    if (o.provider === 'claude' && child.stdin && !child.stdin.destroyed) {
+      child.stdin.write(
+        JSON.stringify({ type: 'user', message: { role: 'user', content: o.prompt } }) + '\n'
+      )
+    }
 
     let stdoutBuf = ''
     let stderrBuf = ''
@@ -57,7 +80,7 @@ export class StreamRunner {
       } catch {
         return
       }
-      if (o.provider === 'claude') this.parseClaudeEvent(o.key, obj, claudeBlocks)
+      if (o.provider === 'claude') this.parseClaudeEvent(o.key, obj, claudeBlocks, child)
       else if (o.provider === 'agy') this.parseAgyEvent(o.key, obj)
       else this.parseCodexEvent(o.key, obj)
     }
@@ -86,6 +109,7 @@ export class StreamRunner {
       if (stdoutBuf.trim()) handleLine(stdoutBuf)
       const wasActive = this.procs.get(o.key) === child
       if (wasActive) this.procs.delete(o.key)
+      this.clearClaudePerms(o.key)
       if (code && code !== 0 && wasActive) {
         const cleanErr = stderrBuf
           .split(/\r?\n/)
@@ -102,8 +126,48 @@ export class StreamRunner {
   private parseClaudeEvent(
     key: string,
     obj: any,
-    blocks: Map<number, { type: string; id?: string; name?: string; json: string }>
+    blocks: Map<number, { type: string; id?: string; name?: string; json: string }>,
+    child: ChildProcess
   ) {
+    if (obj.type === 'control_request' && obj.request?.subtype === 'can_use_tool') {
+      const requestId = String(obj.request_id || '')
+      if (!requestId) return
+      const req = obj.request
+      const toolName = String(req.display_name || req.tool_name || 'tool')
+      const detail =
+        summarizeToolArgs(String(req.tool_name || toolName), req.input) ||
+        (typeof req.input === 'string'
+          ? req.input
+          : req.input
+            ? JSON.stringify(req.input, null, 2)
+            : undefined)
+      const options: PermissionOption[] = [
+        { optionId: 'allow', name: '允許一次', kind: 'allow_once' }
+      ]
+      if (Array.isArray(req.permission_suggestions) && req.permission_suggestions.length > 0) {
+        options.push({ optionId: 'allow_always', name: '總是允許', kind: 'allow_always' })
+      }
+      options.push({ optionId: 'deny', name: '拒絕', kind: 'reject_once' })
+
+      this.claudePerms.set(requestId, {
+        key,
+        child,
+        input: req.input ?? {},
+        suggestions: Array.isArray(req.permission_suggestions) ? req.permission_suggestions : undefined
+      })
+      this.emit({
+        type: 'permission_request',
+        key,
+        request: {
+          requestId,
+          toolName,
+          title: String(req.description || toolName),
+          detail,
+          options
+        }
+      })
+      return
+    }
     if (obj.type === 'system' && obj.subtype === 'init') {
       this.emit({
         type: 'session',
@@ -156,6 +220,9 @@ export class StreamRunner {
       if (obj.session_id) this.emit({ type: 'session', key, sessionId: obj.session_id })
       if (obj.is_error && typeof obj.result === 'string') {
         this.emit({ type: 'error', key, message: obj.result })
+      }
+      if (child.stdin && !child.stdin.destroyed) {
+        child.stdin.end()
       }
     }
   }
@@ -241,7 +308,54 @@ export class StreamRunner {
     }
   }
 
+  replyPermission(key: string, requestId: string, optionId: string): boolean {
+    if (this.agyAcp.replyPermission(key, requestId, optionId)) {
+      return true
+    }
+    if (this.opencodeAcp.replyPermission(key, requestId, optionId)) {
+      return true
+    }
+    const entry = this.claudePerms.get(requestId)
+    if (!entry || entry.key !== key) return false
+    this.claudePerms.delete(requestId)
+
+    let response: Record<string, unknown>
+    if (optionId === 'allow') {
+      response = { behavior: 'allow', updatedInput: entry.input }
+    } else if (optionId === 'allow_always') {
+      response = {
+        behavior: 'allow',
+        updatedInput: entry.input,
+        ...(entry.suggestions ? { updatedPermissions: entry.suggestions } : {})
+      }
+    } else {
+      response = { behavior: 'deny', message: 'User denied tool permission' }
+    }
+
+    if (entry.child.stdin && !entry.child.stdin.destroyed) {
+      entry.child.stdin.write(
+        JSON.stringify({
+          type: 'control_response',
+          response: { subtype: 'success', request_id: requestId, response }
+        }) + '\n'
+      )
+    }
+    this.emit({ type: 'permission_resolved', key, requestId })
+    return true
+  }
+
+  private clearClaudePerms(key: string): void {
+    for (const [reqId, entry] of this.claudePerms) {
+      if (entry.key !== key) continue
+      this.claudePerms.delete(reqId)
+      this.emit({ type: 'permission_resolved', key, requestId: reqId })
+    }
+  }
+
   async stop(key: string): Promise<void> {
+    await this.agyAcp.stop(key)
+    await this.opencodeAcp.stop(key)
+    this.clearClaudePerms(key)
     const child = this.procs.get(key)
     if (!child) return
     this.procs.delete(key)
@@ -268,6 +382,8 @@ export class StreamRunner {
   }
 
   stopAll(): void {
+    this.agyAcp.shutdown()
+    this.opencodeAcp.shutdown()
     for (const [k] of this.procs) {
       void this.stop(k)
     }
@@ -276,13 +392,22 @@ export class StreamRunner {
 
 function buildCliArgs(o: SendPromptOptions): string[] {
   if (o.provider === 'claude') {
-    const args = ['-p', '--verbose', '--output-format', 'stream-json', '--include-partial-messages']
+    const args = [
+      '-p',
+      '--verbose',
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--include-partial-messages',
+      '--permission-prompt-tool',
+      'stdio'
+    ]
     if (o.resumeId && SAFE_ID.test(o.resumeId)) args.push('--resume', o.resumeId)
     else if (o.newSessionId && SAFE_ID.test(o.newSessionId)) args.push('--session-id', o.newSessionId)
     if (o.model && SAFE_TOKEN.test(o.model)) args.push('--model', o.model)
     if (o.mode && SAFE_TOKEN.test(o.mode)) args.push('--permission-mode', o.mode)
     if (o.effort && SAFE_TOKEN.test(o.effort)) args.push('--effort', o.effort)
-    args.push(o.prompt)
     return args
   }
 
@@ -340,6 +465,7 @@ export async function openInSystemTerminal(
   if (safeResume) {
     if (provider === 'claude') cmdParts.push('--resume', safeResume)
     else if (provider === 'agy') cmdParts.push('--conversation', safeResume)
+    else if (provider === 'opencode') cmdParts.push('-s', safeResume)
     else cmdParts.push('resume', safeResume)
   }
   const cmdLine = cmdParts.join(' ')

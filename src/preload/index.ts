@@ -35,6 +35,7 @@ const api: Api = {
   },
   sendPrompt: (o) => ipcRenderer.invoke('prompt:send', o),
   stopPrompt: (k) => ipcRenderer.invoke('prompt:stop', k),
+  replyPermission: (k, reqId, optId) => ipcRenderer.invoke('stream:replyPermission', k, reqId, optId),
   onStreamEvent: (cb) => {
     ipcRenderer.on('stream:event', (_e, ev: StreamEvent) => cb(ev))
   }

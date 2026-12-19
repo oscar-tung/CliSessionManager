@@ -7,6 +7,7 @@ import { resolveCliBinary } from './cliDetect'
 import { getShellEnv } from './shellEnv'
 
 const CLAUDE_MODES: ModeOption[] = [
+  { id: 'default', name: 'default', description: '一般操作可執行，修改檔案或危險指令前先詢問' },
   { id: 'auto', name: 'auto', description: '自動判斷安全操作，高風險再詢問' },
   { id: 'acceptEdits', name: 'acceptEdits', description: '自動允許檔案編輯' },
   { id: 'plan', name: 'plan', description: '僅分析與規劃，不實際修改檔案或執行指令' },
@@ -15,6 +16,7 @@ const CLAUDE_MODES: ModeOption[] = [
 ]
 
 const AGY_MODES: ModeOption[] = [
+  { id: 'default', name: 'default', description: '執行指令與高風險操作前先詢問權限' },
   { id: 'auto', name: 'auto', description: '自動執行工具與程式碼修改' },
   { id: 'accept-edits', name: 'accept-edits', description: '自動接受檔案編輯' },
   { id: 'plan', name: 'plan', description: '先進行調查與規劃，不直接修改' }
@@ -26,9 +28,15 @@ const CODEX_MODES: ModeOption[] = [
   { id: 'bypass', name: 'bypass', description: '跳過所有核准與沙盒限制' }
 ]
 
+const OPENCODE_MODES: ModeOption[] = [
+  { id: 'build', name: 'build', description: '預設代理，依權限設定執行工具與修改程式碼' },
+  { id: 'plan', name: 'plan', description: '唯讀規劃模式，先分析與規劃不直接修改檔案' }
+]
+
 export async function getProviderCapabilities(provider: ProviderId): Promise<ProviderCapabilities> {
   if (provider === 'claude') return loadClaudeCapabilities()
   if (provider === 'agy') return loadAgyCapabilities()
+  if (provider === 'opencode') return loadOpencodeCapabilities()
   return loadCodexCapabilities()
 }
 
@@ -449,5 +457,67 @@ async function loadCodexCapabilities(): Promise<ProviderCapabilities> {
     defaultEffort,
     models: [...map.values()],
     modes: CODEX_MODES
+  }
+}
+
+// ================================================================ OpenCode CLI
+async function loadOpencodeCapabilities(): Promise<ProviderCapabilities> {
+  const home = homedir()
+  let defaultModel: string | undefined
+
+  for (const name of ['opencode.jsonc', 'opencode.json']) {
+    try {
+      const raw = await fs.readFile(join(home, '.config', 'opencode', name), 'utf8')
+      const m = raw.match(/"model"\s*:\s*"([^"]+)"/)
+      if (m?.[1]) {
+        defaultModel = m[1].trim()
+        break
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const map = new Map<string, ModelOption>()
+  const add = (m: ModelOption) => {
+    if (!map.has(m.id)) map.set(m.id, m)
+  }
+
+  try {
+    const env = await getShellEnv()
+    const resolved = resolveCliBinary('opencode', env)
+    if (resolved) {
+      const stdout = await new Promise<string>((resolve) => {
+        execFile(
+          resolved.file,
+          [...resolved.prefixArgs, 'models'],
+          { env: env as NodeJS.ProcessEnv, timeout: 8000, windowsHide: true },
+          (_err, out) => resolve(out || '')
+        )
+      })
+      for (const rawLine of stdout.split(/\r?\n/)) {
+        const line = rawLine.trim()
+        if (/^[^\s/]+\/[^\s]+$/.test(line)) {
+          add({ id: line, name: line })
+        }
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+
+  if (defaultModel && !map.has(defaultModel)) {
+    add({ id: defaultModel, name: defaultModel })
+  }
+  if (!defaultModel && map.size > 0) {
+    defaultModel = map.keys().next().value
+  }
+
+  return {
+    provider: 'opencode',
+    defaultModel,
+    defaultMode: 'build',
+    models: [...map.values()],
+    modes: OPENCODE_MODES
   }
 }

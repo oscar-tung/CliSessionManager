@@ -7,6 +7,7 @@ import type {
   McpServerInfo,
   ModelOption,
   OrchestratorSelection,
+  PermissionRequestPayload,
   PickerChoice,
   PickerKind,
   PluginInfo,
@@ -81,6 +82,7 @@ interface ChatViewState {
   mode: string
   effort: string
   orchestrator?: OrchestratorSelection
+  pendingPerm?: PermissionRequestPayload
 }
 
 interface SlashCandidate {
@@ -108,13 +110,19 @@ document.documentElement.style.setProperty('--chat-fs', `${chatFontSize}px`)
 let selectMode = false
 const selectedIds = new Set<string>()
 
+const ALL_PROVIDERS: ProviderId[] = ['claude', 'agy', 'codex', 'opencode']
 const cliStatuses: Partial<Record<ProviderId, CliStatus>> = {}
 const capabilities: Partial<Record<ProviderId, ProviderCapabilities>> = {}
-const sessions: Record<ProviderId, SessionInfo[]> = { claude: [], agy: [], codex: [] }
-const loaded: Record<ProviderId, boolean> = { claude: false, agy: false, codex: false }
+const sessions: Record<ProviderId, SessionInfo[]> = { claude: [], agy: [], codex: [], opencode: [] }
+const loaded: Record<ProviderId, boolean> = { claude: false, agy: false, codex: false, opencode: false }
 const chats = new Map<string, ChatViewState>()
 /** Remember each provider's active chat so switching tabs always shows that AI's own chat & models! */
-const activeKeyByProvider: Record<ProviderId, string | null> = { claude: null, agy: null, codex: null }
+const activeKeyByProvider: Record<ProviderId, string | null> = {
+  claude: null,
+  agy: null,
+  codex: null,
+  opencode: null
+}
 const alias = new Map<string, string>()
 const collapsed = new Set<string>(JSON.parse(localStorage.getItem('collapsed') || '[]'))
 
@@ -151,7 +159,7 @@ const PINNED_GROUP = '\u0000pinned'
 
 // ---------------------------------------------------------------- helpers
 function providerName(p: ProviderId) {
-  return p === 'claude' ? 'Claude Code' : p === 'agy' ? 'Antigravity' : 'Codex'
+  return p === 'claude' ? 'Claude Code' : p === 'agy' ? 'Antigravity' : p === 'opencode' ? 'OpenCode' : 'Codex'
 }
 function isInstalled(p: ProviderId): boolean {
   return cliStatuses[p]?.installed !== false
@@ -226,7 +234,8 @@ function findSession(key: string): SessionInfo | undefined {
   return (
     sessions.claude.find((s) => s.id === id) ??
     sessions.agy.find((s) => s.id === id) ??
-    sessions.codex.find((s) => s.id === id)
+    sessions.codex.find((s) => s.id === id) ??
+    sessions.opencode.find((s) => s.id === id)
   )
 }
 function resumeCommand(s: SessionInfo) {
@@ -235,7 +244,9 @@ function resumeCommand(s: SessionInfo) {
       ? `claude --resume ${s.id}`
       : s.provider === 'agy'
         ? `agy --conversation ${s.id}`
-        : `codex resume ${s.id}`
+        : s.provider === 'opencode'
+          ? `opencode -s ${s.id}`
+          : `codex resume ${s.id}`
   if (!s.cwd) return cmd
   return api.platform === 'win32' ? `cd /d "${s.cwd}" && ${cmd}` : `cd '${s.cwd}' && ${cmd}`
 }
@@ -256,7 +267,7 @@ function setChatFontSize(next: number) {
 }
 
 function defaultModeFor(p: ProviderId): string {
-  return capabilities[p]?.defaultMode || (p === 'codex' ? 'full-auto' : 'auto')
+  return capabilities[p]?.defaultMode || (p === 'codex' ? 'full-auto' : p === 'opencode' ? 'build' : 'auto')
 }
 
 // ---------------------------------------------------------------- CLI detection, capabilities & session loading
@@ -326,17 +337,80 @@ function visibleSessions(): SessionInfo[] {
   )
 }
 
+const psTriggerEl = $('ps-trigger') as HTMLButtonElement
+const psDotEl = $('ps-dot')
+const psLabelEl = $('ps-label')
+const psMetaEl = $('ps-meta')
+const psMenuEl = $('ps-menu')
+
+function renderProviderMenu() {
+  psMenuEl.innerHTML = ALL_PROVIDERS.map((p) => {
+    const st = cliStatuses[p]
+    const installedFlag = !st || st.installed
+    const activeCls = p === provider ? ' active' : ''
+    const uninstCls = !installedFlag ? ' uninstalled' : ''
+    const statusText = st
+      ? st.installed
+        ? st.version
+          ? st.version.split(/\s+/)[0]
+          : '已安裝'
+        : '未安裝'
+      : ''
+    return `<button type="button" class="ps-option${activeCls}${uninstCls}" data-provider="${p}" role="option" aria-selected="${p === provider}">
+      <span class="ps-dot" data-provider="${p}"></span>
+      <span class="ps-opt-name">${esc(providerName(p))}</span>
+      <span class="ps-opt-status">${esc(statusText)}</span>
+      <span class="ps-check">${p === provider ? '✓' : ''}</span>
+    </button>`
+  }).join('')
+}
+
+function closeProviderMenu() {
+  if (psMenuEl.hidden) return
+  psMenuEl.hidden = true
+  psTriggerEl.classList.remove('open')
+  psTriggerEl.setAttribute('aria-expanded', 'false')
+}
+
+function selectProvider(nextProv: ProviderId) {
+  closeProviderMenu()
+  if (nextProv === provider) return
+  if (activeKey) {
+    const prev = chats.get(activeKey)
+    if (prev) prev.draft = composerInput.value
+  }
+  provider = nextProv
+  localStorage.setItem('provider', provider)
+  selectMode = false
+  selectedIds.clear()
+  // Switch right pane to this provider's own active chat (or empty state) so models & chat always match!
+  const restored = activeKeyByProvider[provider]
+  void showChat(restored && chats.has(restored) ? restored : null)
+  void refresh()
+}
+
 // ---------------------------------------------------------------- sidebar rendering
 function renderSidebar() {
   document.body.classList.toggle('agy', provider === 'agy')
   document.body.classList.toggle('codex', provider === 'codex')
-  document.querySelectorAll<HTMLButtonElement>('.tab').forEach((b) => {
-    const p = b.dataset.provider as ProviderId
-    b.classList.toggle('active', p === provider)
-    const st = cliStatuses[p]
-    b.classList.toggle('uninstalled', Boolean(st && !st.installed))
-    b.title = st ? (st.installed ? `${providerName(p)} (${st.version || '已安裝'})` : `${providerName(p)}（未安裝）`) : ''
-  })
+  document.body.classList.toggle('opencode', provider === 'opencode')
+
+  const curSt = cliStatuses[provider]
+  psDotEl.dataset.provider = provider
+  psLabelEl.textContent = providerName(provider)
+  if (curSt && !curSt.installed) {
+    psMetaEl.textContent = '未安裝'
+    psMetaEl.classList.add('uninstalled')
+  } else {
+    psMetaEl.textContent = curSt?.version ? curSt.version.split(/\s+/)[0] : ''
+    psMetaEl.classList.remove('uninstalled')
+  }
+  psTriggerEl.title = curSt
+    ? curSt.installed
+      ? `${providerName(provider)} (${curSt.version || '已安裝'}) — 點擊切換 AI`
+      : `${providerName(provider)}（未安裝）— 點擊切換 AI`
+    : '點擊切換 AI'
+  if (!psMenuEl.hidden) renderProviderMenu()
 
   const installed = isInstalled(provider)
   const newBtn = $('btn-new') as HTMLButtonElement
@@ -654,7 +728,94 @@ function renderHeaderAndComposerState() {
   stopBtn.hidden = !c.running
   sendBtn.hidden = c.running
   sendBtn.disabled = !installed
+  renderPermissionCard(c)
 }
+
+const permCardEl = $('perm-card')
+
+function renderPermissionCard(c: ChatViewState | undefined) {
+  const req = c?.pendingPerm
+  if (!c || !req) {
+    permCardEl.hidden = true
+    permCardEl.innerHTML = ''
+    return
+  }
+  permCardEl.hidden = false
+  const btnsHtml = req.options
+    .map((opt) => {
+      const cls =
+        opt.kind === 'allow_once'
+          ? 'allow'
+          : opt.kind === 'allow_always'
+            ? 'always'
+            : 'deny'
+      return `<button type="button" class="perm-btn ${cls}" data-opt-id="${esc(opt.optionId)}">${esc(opt.name)}</button>`
+    })
+    .join('')
+  permCardEl.innerHTML = `
+    <div class="perm-head">
+      <span class="perm-badge">${esc(req.toolName)}</span>
+      <span class="perm-title">${esc(req.title)}</span>
+    </div>
+    ${req.detail ? `<pre class="perm-detail">${esc(req.detail)}</pre>` : ''}
+    <div class="perm-btns">
+      ${btnsHtml}
+      <span class="perm-hint">Y / Enter 允許 · N / Esc 拒絕</span>
+    </div>
+  `
+}
+
+permCardEl.addEventListener('click', (ev) => {
+  const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('.perm-btn')
+  if (!btn || !activeKey) return
+  const c = chats.get(activeKey)
+  const req = c?.pendingPerm
+  const optId = btn.dataset.optId
+  if (!c || !req || !optId) return
+  c.pendingPerm = undefined
+  renderPermissionCard(c)
+  void api.replyPermission(c.key, req.requestId, optId)
+})
+
+function handlePermissionShortcut(ev: KeyboardEvent): boolean {
+  if (!$('confirm-modal').hidden) return false
+  if (!activeKey) return false
+  const c = chats.get(activeKey)
+  const req = c?.pendingPerm
+  if (!c || !req) return false
+  if (ev.isComposing || ev.keyCode === 229) return false
+  const inComposer = ev.target === composerInput
+  if (inComposer && composerInput.value.trim() !== '') return false
+
+  let targetKind: 'allow' | 'deny' | null = null
+  if (ev.key === 'y' || ev.key === 'Y' || (ev.key === 'Enter' && !ev.shiftKey)) {
+    targetKind = 'allow'
+  } else if (ev.key === 'n' || ev.key === 'N' || ev.key === 'Escape') {
+    targetKind = 'deny'
+  }
+  if (!targetKind) return false
+
+  const opt =
+    targetKind === 'allow'
+      ? req.options.find((o) => o.kind === 'allow_once') || req.options.find((o) => o.kind === 'allow_always')
+      : req.options.find((o) => o.kind === 'reject_once') || req.options.find((o) => o.kind === 'reject_always')
+  if (!opt) return false
+
+  ev.preventDefault()
+  c.pendingPerm = undefined
+  renderPermissionCard(c)
+  void api.replyPermission(c.key, req.requestId, opt.optionId)
+  return true
+}
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.defaultPrevented) return
+  const target = ev.target as HTMLElement | null
+  if (target && target !== composerInput && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+    return
+  }
+  handlePermissionShortcut(ev)
+})
 
 // ---------------------------------------------------------------- CLI-style messages rendering
 function renderMessages(scrollToBottom = false) {
@@ -1847,8 +2008,8 @@ async function openDoctorDrawer(c: ChatViewState) {
 }
 
 async function openAgentsDrawer(c: ChatViewState) {
-  if (c.provider === 'codex') {
-    showToast('Codex CLI 不提供 agents 列表指令', true)
+  if (c.provider === 'codex' || c.provider === 'opencode') {
+    showToast(`${providerName(c.provider)} CLI 不提供 agents 列表指令`, true)
     return
   }
   setDrawer({
@@ -2396,6 +2557,30 @@ api.onStreamEvent((ev: StreamEvent) => {
     return
   }
 
+  if (ev.type === 'permission_request') {
+    c.pendingPerm = ev.request
+    const isBg = c.key !== activeKey || !document.hasFocus()
+    if (isBg) {
+      c.attention = true
+      if (notifyEnabled) {
+        const s = findSession(c.key)
+        const title = s?.title ?? c.title
+        api.notify(`${providerName(c.provider)} · ${title}`, `需要確認權限：${ev.request.toolName}`, c.key)
+      }
+    }
+    renderSidebar()
+    if (c.key === activeKey) renderPermissionCard(c)
+    return
+  }
+
+  if (ev.type === 'permission_resolved') {
+    if (c.pendingPerm?.requestId === ev.requestId) {
+      c.pendingPerm = undefined
+      if (c.key === activeKey) renderPermissionCard(c)
+    }
+    return
+  }
+
   if (ev.type === 'error') {
     last.isError = true
     const errLine = `> ⚠️ ${ev.message}`
@@ -2406,6 +2591,7 @@ api.onStreamEvent((ev: StreamEvent) => {
 
   if (ev.type === 'done') {
     c.running = false
+    c.pendingPerm = undefined
     last.streaming = false
     if (last.tools) {
       for (const t of last.tools) if (t.status === 'running') t.status = 'done'
@@ -2675,8 +2861,74 @@ function openCleanModal() {
   $('clean-modal').hidden = false
 }
 
+function openConfirmModal(opts: {
+  title: string
+  itemTitle?: string
+  itemSub?: string
+  warn?: string
+  okLabel?: string
+}): Promise<boolean> {
+  const modal = $('confirm-modal')
+  const titleEl = $('confirm-title')
+  const warnEl = $('confirm-warn')
+  const cardEl = $('confirm-card')
+  const itemTitleEl = $('confirm-item-title')
+  const itemSubEl = $('confirm-item-sub')
+  const cancelBtn = $('confirm-cancel') as HTMLButtonElement
+  const okBtn = $('confirm-ok') as HTMLButtonElement
+
+  titleEl.textContent = opts.title
+  warnEl.textContent = opts.warn ?? '此動作無法復原，刪除後將永久移除紀錄。'
+  okBtn.textContent = opts.okLabel ?? '確認刪除'
+
+  if (opts.itemTitle || opts.itemSub) {
+    cardEl.hidden = false
+    itemTitleEl.textContent = opts.itemTitle ?? ''
+    itemTitleEl.hidden = !opts.itemTitle
+    itemSubEl.textContent = opts.itemSub ?? ''
+    itemSubEl.hidden = !opts.itemSub
+  } else {
+    cardEl.hidden = true
+  }
+
+  modal.hidden = false
+  requestAnimationFrame(() => cancelBtn.focus())
+
+  return new Promise<boolean>((resolve) => {
+    const cleanup = (result: boolean) => {
+      modal.hidden = true
+      okBtn.removeEventListener('click', onOk)
+      cancelBtn.removeEventListener('click', onCancel)
+      modal.removeEventListener('click', onBackdrop)
+      document.removeEventListener('keydown', onKey, true)
+      resolve(result)
+    }
+    const onOk = () => cleanup(true)
+    const onCancel = () => cleanup(false)
+    const onBackdrop = (ev: MouseEvent) => {
+      if (ev.target === modal) cleanup(false)
+    }
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault()
+        ev.stopPropagation()
+        cleanup(false)
+      }
+    }
+    okBtn.addEventListener('click', onOk)
+    cancelBtn.addEventListener('click', onCancel)
+    modal.addEventListener('click', onBackdrop)
+    document.addEventListener('keydown', onKey, true)
+  })
+}
+
 async function deleteSession(s: SessionInfo) {
-  const ok = await api.confirm(`確定要刪除這個 session？`, `${s.title}\n\n${s.id}\n\n此動作無法復原。`)
+  const ok = await openConfirmModal({
+    title: '確定要刪除這個 session？',
+    itemTitle: s.title,
+    itemSub: s.id,
+    okLabel: '刪除'
+  })
   if (!ok) return
   const key = chatKeyFor(s)
   await stopChat(key)
@@ -2699,10 +2951,12 @@ async function deleteSession(s: SessionInfo) {
 async function batchDeleteSessions(targets: SessionInfo[], label: string) {
   if (targets.length === 0) return
   const bytes = targets.reduce((acc, s) => acc + (s.sizeBytes ?? 0), 0)
-  const ok = await api.confirm(
-    `確定要刪除這 ${targets.length} 個 session？`,
-    `${label}${bytes > 0 ? `（約 ${fmtSize(bytes)}）` : ''}\n\n此動作無法復原。`
-  )
+  const ok = await openConfirmModal({
+    title: `確定要刪除這 ${targets.length} 個 session？`,
+    itemTitle: label,
+    itemSub: bytes > 0 ? `共 ${targets.length} 個項目 · 約 ${fmtSize(bytes)}` : `共 ${targets.length} 個項目`,
+    okLabel: `刪除 ${targets.length} 個`
+  })
   if (!ok) return
   const p = targets[0].provider
   for (const s of targets) {
@@ -2748,7 +3002,13 @@ composerInput.addEventListener('input', () => {
 function handleDrawerKeydown(ev: KeyboardEvent): boolean {
   if (ev.isComposing || ev.keyCode === 229) return false
   if (!slashMenuEl.hidden) return false
-  if (!$('new-modal').hidden || !$('rename-modal').hidden || !$('clean-modal').hidden) return false
+  if (
+    !$('new-modal').hidden ||
+    !$('rename-modal').hidden ||
+    !$('clean-modal').hidden ||
+    !$('confirm-modal').hidden
+  )
+    return false
 
   const c = activeKey ? chats.get(activeKey) : undefined
   const d = activeDrawer
@@ -2824,6 +3084,11 @@ function handleDrawerKeydown(ev: KeyboardEvent): boolean {
 
 composerInput.addEventListener('keydown', (ev) => {
   if (ev.isComposing || ev.keyCode === 229) return
+
+  if (handlePermissionShortcut(ev)) {
+    ev.stopPropagation()
+    return
+  }
 
   if (handleDrawerKeydown(ev)) {
     ev.stopPropagation()
@@ -3130,23 +3395,36 @@ listEl.addEventListener('contextmenu', async (ev) => {
   } else if (action === 'delete') await deleteSession(s)
 })
 
-$('tabs').addEventListener('click', (ev) => {
-  const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('.tab')
-  if (!b) return
-  const nextProv = b.dataset.provider as ProviderId
-  if (nextProv === provider) return
-  if (activeKey) {
-    const prev = chats.get(activeKey)
-    if (prev) prev.draft = composerInput.value
+psTriggerEl.addEventListener('click', (ev) => {
+  ev.stopPropagation()
+  const opening = psMenuEl.hidden
+  if (opening) {
+    renderProviderMenu()
+    psMenuEl.hidden = false
+    psTriggerEl.classList.add('open')
+    psTriggerEl.setAttribute('aria-expanded', 'true')
+  } else {
+    closeProviderMenu()
   }
-  provider = nextProv
-  localStorage.setItem('provider', provider)
-  selectMode = false
-  selectedIds.clear()
-  // Switch right pane to this provider's own active chat (or empty state) so models & chat always match the tab!
-  const restored = activeKeyByProvider[provider]
-  void showChat(restored && chats.has(restored) ? restored : null)
-  void refresh()
+})
+
+psMenuEl.addEventListener('click', (ev) => {
+  const opt = (ev.target as HTMLElement).closest<HTMLButtonElement>('.ps-option')
+  if (!opt) return
+  const nextProv = opt.dataset.provider as ProviderId
+  if (nextProv) selectProvider(nextProv)
+})
+
+document.addEventListener('click', (ev) => {
+  if (!psMenuEl.hidden && !(ev.target as HTMLElement).closest('#provider-switcher')) {
+    closeProviderMenu()
+  }
+})
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !psMenuEl.hidden) {
+    closeProviderMenu()
+  }
 })
 
 $('view-switch').addEventListener('click', (ev) => {

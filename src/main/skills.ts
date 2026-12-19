@@ -84,6 +84,25 @@ const CORE_COMMANDS: Record<ProviderId, SlashSkill[]> = {
     { name: 'rename', argsHint: '<標題>', description: '重新命名目前對話標題', source: 'command' },
     { name: 'review', description: '審查目前工作區的程式碼變更', source: 'command' },
     { name: 'terminal', description: '在系統原生終端機開啟並接續此對話', source: 'command' }
+  ],
+  opencode: [
+    { name: 'model', argsHint: '[model]', description: '切換或選擇此對話使用的模型', source: 'command' },
+    { name: 'mode', argsHint: '[build|plan]', description: '切換 OpenCode 執行模式', source: 'command' },
+    { name: 'mcp', argsHint: '[list|add|auth|logout]', description: '管理 MCP Servers', source: 'command' },
+    { name: 'plugins', argsHint: '[list|add|update|remove]', description: '管理 OpenCode Plugins', source: 'command' },
+    { name: 'usage', description: '檢視最近 7 天 OpenCode 使用統計', source: 'command' },
+    { name: 'status', description: '檢視目前 Session 狀態、目錄、模型與模式', source: 'command' },
+    { name: 'doctor', description: '檢查 OpenCode CLI 版本與環境狀態', source: 'command' },
+    { name: 'skills', description: '瀏覽此專案與本機所有 Skills', source: 'command' },
+    { name: 'config', description: '檢視 opencode.jsonc 設定內容', source: 'command' },
+    { name: 'copy', description: '複製最後一則 AI 回覆到剪貼簿', source: 'command' },
+    { name: 'export', description: '將目前完整對話匯出成 Markdown 並複製', source: 'command' },
+    { name: 'help', description: '顯示所有可用指令與快速鍵說明', source: 'command' },
+    { name: 'clear', description: '清空畫面並在目前目錄開啟新對話', source: 'command' },
+    { name: 'new', description: '在目前目錄開啟新對話', source: 'command' },
+    { name: 'rename', argsHint: '<標題>', description: '重新命名目前對話標題', source: 'command' },
+    { name: 'plan', argsHint: '[任務]', description: '切換至唯讀規劃模式或針對任務先做規劃', source: 'command' },
+    { name: 'terminal', description: '在系統原生終端機開啟並接續此對話', source: 'command' }
   ]
 }
 
@@ -131,6 +150,12 @@ export async function discoverSkills(provider: ProviderId, cwd?: string): Promis
       await scanSkillsFolder(join(cwd, '.agents', 'skills'), 'project', add)
     }
     await scanSkillsFolder(join(codexHome, 'skills'), 'user', add)
+  } else if (provider === 'opencode') {
+    if (cwd) {
+      await scanSkillsFolder(join(cwd, '.opencode', 'skills'), 'project', add)
+      await scanSkillsFolder(join(cwd, '.agents', 'skills'), 'project', add)
+    }
+    await scanSkillsFolder(join(home, '.config', 'opencode', 'skills'), 'user', add)
   }
 
   const order: Record<SlashSkill['source'], number> = { command: 0, project: 1, user: 2, builtin: 3 }

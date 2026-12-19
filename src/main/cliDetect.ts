@@ -7,7 +7,8 @@ import { getShellEnv } from './shellEnv'
 const HINTS: Record<ProviderId, string> = {
   claude: 'npm install -g @anthropic-ai/claude-code',
   agy: '請安裝 Google Antigravity CLI 並確認 agy 已加入 PATH',
-  codex: 'npm install -g @openai/codex'
+  codex: 'npm install -g @openai/codex',
+  opencode: 'npm install -g opencode-ai'
 }
 
 export interface ResolvedCli {
@@ -80,12 +81,13 @@ let cachedStatus: Record<ProviderId, CliStatus> | null = null
 export async function checkAllClis(force = false): Promise<Record<ProviderId, CliStatus>> {
   if (cachedStatus && !force) return cachedStatus
   const env = await getShellEnv()
-  const providers: ProviderId[] = ['claude', 'agy', 'codex']
+  const providers: ProviderId[] = ['claude', 'agy', 'codex', 'opencode']
   const entries = await Promise.all(providers.map((p) => probeCli(p, env)))
   cachedStatus = {
     claude: entries[0],
     agy: entries[1],
-    codex: entries[2]
+    codex: entries[2],
+    opencode: entries[3]
   }
   return cachedStatus
 }

@@ -1,4 +1,4 @@
-export type ProviderId = 'claude' | 'agy' | 'codex'
+export type ProviderId = 'claude' | 'agy' | 'codex' | 'opencode'
 
 export interface CliStatus {
   provider: ProviderId
@@ -167,12 +167,28 @@ export interface SendPromptOptions {
   orchestrator?: { planner: string; executor: string }
 }
 
+export interface PermissionOption {
+  optionId: string
+  name: string
+  kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always'
+}
+
+export interface PermissionRequestPayload {
+  requestId: string
+  toolName: string
+  title: string
+  detail?: string
+  options: PermissionOption[]
+}
+
 export type StreamEvent =
   | { type: 'session'; key: string; sessionId: string; model?: string; skills?: string[] }
   | { type: 'text_delta'; key: string; delta: string }
   | { type: 'thinking_delta'; key: string; delta: string }
   | { type: 'tool_start'; key: string; id: string; name: string; summary?: string }
   | { type: 'tool_done'; key: string; id?: string; isError?: boolean }
+  | { type: 'permission_request'; key: string; request: PermissionRequestPayload }
+  | { type: 'permission_resolved'; key: string; requestId: string }
   | { type: 'replace_text'; key: string; text: string }
   | { type: 'error'; key: string; message: string }
   | { type: 'done'; key: string; exitCode: number }
@@ -218,5 +234,6 @@ export interface Api {
   onFocusSession(cb: (key: string) => void): void
   sendPrompt(opts: SendPromptOptions): Promise<void>
   stopPrompt(key: string): Promise<void>
+  replyPermission(key: string, requestId: string, optionId: string): Promise<void>
   onStreamEvent(cb: (ev: StreamEvent) => void): void
 }

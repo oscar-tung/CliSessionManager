@@ -9,6 +9,7 @@ import { getCliUsage, listCliPlugins, readCliConfig, runCliSubcommand } from './
 import { deleteAgySession, listAgySessions } from './providers/agy'
 import { deleteClaudeSession, listClaudeSessions } from './providers/claude'
 import { deleteCodexSession, listCodexSessions } from './providers/codex'
+import { deleteOpencodeSession, listOpencodeSessions } from './providers/opencode'
 import { openInSystemTerminal, StreamRunner } from './runner'
 import { discoverSkills } from './skills'
 import { loadSessionTranscript } from './transcripts'
@@ -132,6 +133,8 @@ function registerIpc() {
       list = await listClaudeSessions()
     } else if (provider === 'codex') {
       list = await listCodexSessions()
+    } else if (provider === 'opencode') {
+      list = await listOpencodeSessions()
     } else {
       const known: Record<string, string> = {}
       for (const [k, v] of Object.entries(store)) {
@@ -164,6 +167,7 @@ function registerIpc() {
     await runner.stop(id)
     if (provider === 'claude') await deleteClaudeSession(id)
     else if (provider === 'codex') await deleteCodexSession(id)
+    else if (provider === 'opencode') await deleteOpencodeSession(id)
     else await deleteAgySession(id)
     await removeMeta(provider, id)
   })
@@ -176,6 +180,7 @@ function registerIpc() {
         await runner.stop(id)
         if (provider === 'claude') await deleteClaudeSession(id)
         else if (provider === 'codex') await deleteCodexSession(id)
+        else if (provider === 'opencode') await deleteOpencodeSession(id)
         else await deleteAgySession(id)
         await removeMeta(provider, id)
         deleted++
@@ -266,6 +271,9 @@ function registerIpc() {
 
   ipcMain.handle('prompt:send', (_e, o: SendPromptOptions) => runner.send(o))
   ipcMain.handle('prompt:stop', (_e, key: string) => runner.stop(key))
+  ipcMain.handle('stream:replyPermission', (_e, key: string, requestId: string, optionId: string) => {
+    runner.replyPermission(key, requestId, optionId)
+  })
 }
 
 app.whenReady().then(() => {
