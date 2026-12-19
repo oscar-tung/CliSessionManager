@@ -105,7 +105,7 @@ export class AcpClient {
 
     await this.request('initialize', {
       protocolVersion: 1,
-      clientInfo: { name: 'cli-session-manager', version: '0.2.0' }
+      clientInfo: { name: 'cli-session-manager', version: '0.3.0' }
     })
   }
 
